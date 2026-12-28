@@ -1,0 +1,14 @@
+# Backups, temporarios e assets pesados do jogo (nao subir arquivos proprietarios do RWBY)
+backup/
+blender/export/
+blender/_preview/
+blender/inbox/
+blender/__pycache__/
+blender/*.blend
+blender/*.blend1
+blender/*.glb
+blender/*.obj
+registro/
+*.zip
+*.log
+*.tmp

@@ -1,0 +1,491 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.EventSystems;
+
+public static class LuzDaDuplaPlugin
+{
+    static LuzDaDupla instance;
+
+    public static void Start()
+    {
+        if (instance) return;
+        var root = new GameObject("Farewell");
+        UnityEngine.Object.DontDestroyOnLoad(root);
+        instance = root.AddComponent<LuzDaDupla>();
+    }
+
+    public static void Stop()
+    {
+        if (!instance) return;
+        instance.enabled = false;
+        UnityEngine.Object.Destroy(instance.gameObject);
+        instance = null;
+    }
+}
+
+public sealed class LuzDaDupla : MonoBehaviour
+{
+    public const string BuildId = "v1.0.0";
+
+    readonly LuzConfig cfg = new LuzConfig();
+    readonly LuzMenu menu = new LuzMenu();
+    readonly Visual visual = new Visual();
+    readonly Icons icons = new Icons();
+    readonly Duo duo = new Duo();
+    readonly DuoPing ping = new DuoPing();
+    readonly DuoSkinSync skinSync = new DuoSkinSync();
+    readonly DualSenseManager dualSense = new DualSenseManager();
+    readonly SkinManager skins = new SkinManager();
+    readonly SkinManager[] remoteSkins = new SkinManager[3];
+    readonly LuzConfig[] remoteSkinCfgs = new LuzConfig[3];
+    readonly SkinRandomizer randomizer = new SkinRandomizer();
+    readonly SkinThemesManager themes = new SkinThemesManager();
+    readonly PhotoReplayManager photo = new PhotoReplayManager();
+    int lastRandomSkinPlayerId;
+
+    bool preview;
+    float next, nextIconScan, noticeUntil;
+    string notice;
+    Camera cameraInGame;
+    PlayerCharacter local;
+    readonly System.Diagnostics.Stopwatch clock = new System.Diagnostics.Stopwatch();
+    readonly List<double> times = new List<double>();
+    float recordingUntil, nextFrame;
+    int frame;
+    string directory;
+    string configPath;
+    string mode;
+    bool measuring;
+    EventSystem lockedEventSystem;
+
+    void Awake()
+    {
+        directory = Path.Combine(Application.dataPath, "LuzDaDupla");
+        configPath = Path.Combine(Application.dataPath, "LuzDaDupla_Config.ini");
+        cfg.Load(configPath);
+        skins.Initialize(directory);
+        for (int i = 0; i < remoteSkins.Length; i++)
+        {
+            remoteSkins[i] = new SkinManager();
+            remoteSkins[i].Initialize(directory);
+            remoteSkinCfgs[i] = new LuzConfig();
+        }
+        randomizer.Initialize(directory);
+        randomizer.OnRollNotice = msg => Notify(msg);
+        themes.Initialize(directory);
+        skins.LoadPerCharacterBindings(cfg.SkinBindings);
+        skins.HideOriginalWeapon = cfg.SkinHideWeapon;
+        skins.HideModWeapon = cfg.SkinHideModWeapon;
+        skins.UsePerCharacterSelection = cfg.SkinPerCharacter;
+        skins.FilterCharacter = cfg.SkinFilter;
+        photo.Initialize(directory);
+        photo.OnSetTimeOfDay = h =>
+        {
+            cfg.TimeOfDay = h;
+            if (cfg.VisualEnabled && local && cameraInGame)
+                visual.Apply(cameraInGame, gvkModAPI.AllPlayerCharacter, cfg);
+        };
+        photo.OnToggleSkinCompare = () =>
+        {
+            cfg.SkinEnabled = !cfg.SkinEnabled;
+            if (local)
+            {
+                if (!cfg.SkinEnabled) skins.Restore();
+                else { skins.ForceReload(); skins.Apply(local, cfg); }
+            }
+        };
+        duo.OnSynergyReady = () =>
+        {
+            dualSense.Pulse(0.15f, 0.70f, 0.14f);
+            Notify("★ DUPLA PRONTA ★");
+        };
+        ping.OnPulse = (l, r, d) => dualSense.Pulse(l, r, d);
+        ping.OnNotice = msg => Notify(msg);
+        SyncDuoConfig();
+        if (cfg.DuoOnline)
+        {
+            duo.ToggleSharing();
+            ping.SetSharing(true);
+            skinSync.SetSharing(cfg.DuoShareSkin);
+        }
+
+        Debug.Log("[Luz] " + BuildId + " ativo " + Screen.width + "x" + Screen.height + " " + SystemInfo.graphicsDeviceVersion);
+        if (cfg.Ps5Icons) icons.Scan();
+        Notify("Farewell  |  Insert Menu  |  F4 Visual");
+    }
+
+    void Notify(string message)
+    {
+        notice = message;
+        noticeUntil = Time.realtimeSinceStartup + 2.5f;
+    }
+
+    void SyncDuoConfig()
+    {
+        duo.direction = cfg.DuoDirection;
+        duo.aura = cfg.DuoAura;
+        duo.special = cfg.DuoSpecial;
+        duo.synergyAlert = cfg.DuoSynergyAlert;
+        duo.scale = cfg.HudScale;
+        duo.opacity = cfg.HudOpacity;
+        duo.lowAuraThreshold = cfg.LowAuraThreshold;
+        duo.showDistance = cfg.HudShowDistance;
+        duo.compactMode = cfg.HudCompactMode;
+        duo.reduceMotion = cfg.HudReduceMotion;
+        duo.menuOpen = menu.Open || photo.IsPhotoModeActive;
+        ping.Muted = cfg.PingMuted;
+        ping.Scale = cfg.HudScale;
+        ping.Opacity = cfg.HudOpacity;
+        ping.MenuOrPhotoOpen = menu.Open || photo.IsPhotoModeActive;
+        photo.ToggleKey = cfg.PhotoModeKey;
+        photo.DodgeTrailEnabled = cfg.DodgeTrailEnabled;
+        photo.DodgeTrailIntensity = cfg.DodgeTrailIntensity;
+        photo.DodgeTrailDuration = cfg.DodgeTrailDuration;
+        photo.DodgeTrailMaxGhosts = cfg.DodgeTrailGhosts;
+    }
+
+    void Update()
+    {
+        dualSense.Update();
+        dualSense.UpdateGameplay(local, cfg);
+        if (cfg.VisualEnabled) visual.TickSun(cfg);
+
+        if (Input.GetKeyDown(KeyCode.Insert) && !photo.IsPhotoModeActive)
+        {
+            menu.Open = !menu.Open;
+            SyncMenuInputLock();
+        }
+        if (menu.Open)
+            SyncMenuInputLock();
+
+        photo.HandleInput(local, cameraInGame, skins, menu.Open);
+        ping.UpdateInput(cameraInGame, local, cfg.PingKey, cfg.PingConfirmKey, cfg.PingControllerButton);
+
+        if (photo.IsPhotoModeActive) return;
+
+        if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) ||
+            Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt)) return;
+
+        if (Input.GetKeyDown(KeyCode.F4))
+        {
+            cfg.VisualEnabled = !cfg.VisualEnabled;
+            if (!cfg.VisualEnabled) visual.Restore();
+            next = 0;
+            Notify(cfg.VisualEnabled ? "Visual v3" : "Visual original");
+        }
+        if (Input.GetKeyDown(KeyCode.F5))
+        {
+            cfg.Ps5Icons = !cfg.Ps5Icons;
+            if (!cfg.Ps5Icons) icons.Restore();
+            next = 0;
+            Notify(cfg.Ps5Icons ? "PlayStation 5" : "Ícones originais");
+        }
+        if (Input.GetKeyDown(KeyCode.F6))
+        {
+            if (!preview)
+            {
+                preview = true;
+                Notify("Prévia HUD (F6 alterna cenários)");
+            }
+            else
+            {
+                duo.CyclePreviewScenario();
+            }
+        }
+        if (Input.GetKeyDown(KeyCode.F9) && cfg.VisualEnabled)
+        {
+            bool ok = visual.ReloadShader();
+            Notify(ok ? "Shader HLSL recarregado" : "Erro ao compilar HLSL (mantido anterior)");
+        }
+        if (Input.GetKeyDown(KeyCode.F10) && cfg.Ps5Icons)
+        {
+            int count = icons.Export(Path.Combine(directory, "PS5"));
+            Notify("Texturas exportadas " + count);
+        }
+        if (Input.GetKeyDown(KeyCode.F1)) Notify("Direção " + (cfg.DuoDirection = duo.direction = !duo.direction));
+        if (Input.GetKeyDown(KeyCode.F2)) Notify("Aura " + (cfg.DuoAura = duo.aura = !duo.aura));
+        if (Input.GetKeyDown(KeyCode.F3)) Notify("Especial " + (cfg.DuoSpecial = duo.special = !duo.special));
+        if (Input.GetKeyDown(KeyCode.F11))
+        {
+            cfg.DuoOnline = duo.ToggleSharing();
+            ping.SetSharing(cfg.DuoOnline);
+            skinSync.SetSharing(cfg.DuoOnline && cfg.DuoShareSkin);
+            if (!cfg.DuoOnline) RestoreAllRemoteSkins();
+            Notify("Squad online " + cfg.DuoOnline);
+        }
+
+        if (Input.GetKeyDown(KeyCode.F7) && local && frame == 0 && !measuring)
+        {
+            Directory.CreateDirectory(directory);
+            mode = DateTime.Now.ToString("yyyyMMdd-HHmmss") + (cfg.VisualEnabled ? "-luz" : "-original");
+            frame = 1;
+            nextFrame = Time.realtimeSinceStartup;
+            Debug.Log("[Luz] clip " + mode);
+        }
+        if (Input.GetKeyDown(KeyCode.F8) && local && !measuring && frame == 0)
+        {
+            Directory.CreateDirectory(directory);
+            times.Clear();
+            measuring = true;
+            clock.Reset();
+            clock.Start();
+            recordingUntil = Time.realtimeSinceStartup + 8;
+            mode = cfg.VisualEnabled ? "luz" : "original";
+        }
+        if (frame > 0 && Time.realtimeSinceStartup >= nextFrame)
+        {
+            Application.CaptureScreenshot(Path.Combine(directory, mode + "-" + frame.ToString("000") + ".png"));
+            nextFrame += 1f / 15;
+            if (++frame > 45) frame = 0;
+        }
+        if (measuring)
+        {
+            double ms = clock.Elapsed.TotalMilliseconds;
+            clock.Reset();
+            clock.Start();
+            if (ms > 0) times.Add(ms);
+            if (Time.realtimeSinceStartup >= recordingUntil)
+            {
+                measuring = false;
+                times.Sort();
+                double total = 0;
+                foreach (double duration in times) total += duration;
+                Debug.Log(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "[Luz] {0} {1}x{2} frames={3} fps={4:F2} ms={5:F2} p95={6:F2} shadows={7}/{8}/{9}",
+                    mode, Screen.width, Screen.height, times.Count, times.Count * 1000 / total,
+                    total / times.Count, times[(int)(times.Count * .95)], QualitySettings.shadowDistance,
+                    QualitySettings.shadowCascades, QualitySettings.shadowResolution));
+                Application.CaptureScreenshot(Path.Combine(directory, mode + "-" + DateTime.Now.ToString("HHmmss") + ".png"));
+            }
+        }
+    }
+
+    void LateUpdate()
+    {
+        QualitySettings.vSyncCount = cfg.DisableVSync ? 0 : 1;
+        Application.targetFrameRate = cfg.DisableVSync ? -1 : 60;
+
+        SyncDuoConfig();
+
+        if (Time.realtimeSinceStartup >= next)
+        {
+            next = Time.realtimeSinceStartup + .25f;
+            if (cfg.Ps5Icons && Time.realtimeSinceStartup >= nextIconScan)
+            {
+                nextIconScan = Time.realtimeSinceStartup + 3.0f;
+                icons.Scan();
+            }
+            var manager = gvkModAPI.GameManager;
+            local = manager ? manager.LocalPlayer : null;
+            cameraInGame = local && manager.PlayerCamera ? manager.PlayerCamera.Camera : null;
+            if (local && cameraInGame)
+            {
+                var players = gvkModAPI.AllPlayerCharacter;
+                if (cfg.VisualEnabled) visual.Apply(cameraInGame, players, cfg);
+                skins.HideOriginalWeapon = cfg.SkinHideWeapon;
+                skins.HideModWeapon = cfg.SkinHideModWeapon;
+                skins.UsePerCharacterSelection = cfg.SkinPerCharacter;
+                skins.FilterCharacter = cfg.SkinFilter;
+                skins.CrossfadeDuration = cfg.RandomizerFadeSec;
+                if (cfg.SkinRandomPerMatch && !cfg.RandomizerEnabled)
+                {
+                    int pid = local.GetInstanceID();
+                    if (pid != lastRandomSkinPlayerId)
+                    {
+                        lastRandomSkinPlayerId = pid;
+                        string picked = skins.PickRandomCompatibleSkin(local, cfg.ActiveSkin);
+                        if (!string.IsNullOrEmpty(picked))
+                        {
+                            cfg.SkinEnabled = true;
+                            cfg.ActiveSkin = picked;
+                            skins.ForceReload();
+                            Notify("Skin sorteada: " + picked);
+                        }
+                    }
+                }
+                skins.Apply(local, cfg);
+                duo.Update(local, players);
+                ping.SyncPartner(local, players);
+                skinSync.SetSharing(cfg.DuoOnline && cfg.DuoShareSkin);
+                skinSync.Update(local, players, cfg, skins);
+                randomizer.Update(local, players, cfg, skins, skinSync, photo.IsPhotoModeActive);
+
+                var remotes = skinSync.ActiveRemotes;
+                for (int i = 0; i < remoteSkins.Length; i++)
+                {
+                    if (cfg.DuoOnline && cfg.DuoShareSkin && i < remotes.Count && remotes[i].Player && remotes[i].HasSkin)
+                    {
+                        var r = remotes[i];
+                        var rCfg = remoteSkinCfgs[i];
+                        rCfg.SkinEnabled = true;
+                        rCfg.ActiveSkin = r.SkinId;
+                        rCfg.SkinHideWeapon = r.HideWeapon;
+                        rCfg.SkinPerCharacter = false;
+                        remoteSkins[i].HideOriginalWeapon = r.HideWeapon;
+                        remoteSkins[i].UsePerCharacterSelection = false;
+                        remoteSkins[i].CrossfadeDuration = cfg.RandomizerFadeSec;
+                        remoteSkins[i].Apply(r.Player, rCfg);
+                    }
+                    else
+                    {
+                        remoteSkins[i].Restore();
+                    }
+                }
+            }
+            else
+            {
+                lastRandomSkinPlayerId = 0;
+                visual.Restore();
+                RestoreAllRemoteSkins();
+                randomizer.StopAndRestoreChaos();
+                duo.Clear();
+                ping.Clear();
+                skinSync.ClearAllRemotes();
+            }
+        }
+        if (cfg.Ps5Icons) icons.Refresh();
+        themes.Tick(cfg.SkinEnabled ? skins.AppliedSkin : "", false, false);
+        skins.Tick();
+        for (int i = 0; i < remoteSkins.Length; i++) remoteSkins[i].Tick();
+        randomizer.TickChaosManagers();
+        photo.LateTick(local, cameraInGame, skins);
+        visual.SetPhotoFilter(photo.IsPhotoModeActive ? photo.ActivePhotoFilter : 0, photo.ActiveAuraColor);
+    }
+
+    void OnGUI()
+    {
+        if (menu.Open)
+        {
+            menu.Draw(cfg, configPath, visual.HasActiveGlass,
+                on => { if (!on) visual.Restore(); next = 0; },
+                on => { if (!on) icons.Restore(); next = 0; },
+                () => { bool ok = visual.ReloadShader(); Notify(ok ? "Shader HLSL recarregado" : "Erro ao compilar HLSL (mantido anterior)"); },
+                () => { preview = !preview; },
+                () =>
+                {
+                    cfg.DuoOnline = duo.ToggleSharing();
+                    ping.SetSharing(cfg.DuoOnline);
+                    skinSync.SetSharing(cfg.DuoOnline && cfg.DuoShareSkin);
+                    if (!cfg.DuoOnline) RestoreAllRemoteSkins();
+                },
+                skins,
+                local,
+                () =>
+                {
+                    if (local)
+                    {
+                        int n = skins.ExportTemplate(local);
+                        Notify(n > 0 ? "Template exportado (" + n + " texturas)" : "Sem texturas para exportar");
+                    }
+                    else
+                    {
+                        Notify("Entre na partida para exportar o template");
+                    }
+                },
+                () =>
+                {
+                    if (local && cameraInGame)
+                    {
+                        menu.Open = false;
+                        SyncMenuInputLock();
+                        photo.TogglePhotoMode(local, cameraInGame, skins);
+                    }
+                    else
+                    {
+                        Notify("Entre em partida solo para usar o Modo Foto");
+                    }
+                },
+                () =>
+                {
+                    if (local && cameraInGame)
+                    {
+                        menu.Open = false;
+                        SyncMenuInputLock();
+                        photo.ToggleFittingRoom(local, cameraInGame, skins);
+                    }
+                    else
+                    {
+                        Notify("Entre em partida solo para usar o Provador 360°");
+                    }
+                },
+                randomizer,
+                skinSync,
+                themes);
+        }
+        visual.SetMenuGlass(menu.Open, menu.WinRect, cfg.GlassStyle, cfg.GlassRefraction);
+
+        photo.DrawGUI(skins);
+
+        if (Event.current.type != EventType.Repaint) return;
+        if (noticeUntil > Time.realtimeSinceStartup)
+            Duo.Label(new Vector2(Screen.width / 2, 80), notice, Color.white);
+        if (!photo.IsPhotoModeActive || !photo.HideHudInPhotoMode)
+        {
+            if (preview) duo.DrawPreview();
+            else if (local && cameraInGame && Time.timeScale > 0)
+            {
+                duo.Draw(cameraInGame);
+                duo.DrawRandomizerBanner(
+                    randomizer.IsActive,
+                    randomizer.ModeLabel,
+                    randomizer.LastRolledName,
+                    cfg.RandomizerShowTimer ? randomizer.TimeRemaining : -1f,
+                    randomizer.IntervalTotal,
+                    randomizer.BannerAlpha);
+                themes.DrawFestivalOverlay(cameraInGame, local, null);
+                ping.Draw(cameraInGame, false);
+            }
+        }
+    }
+
+    void SyncMenuInputLock()
+    {
+        if (menu.Open)
+        {
+            Cursor.visible = true;
+            Cursor.lockState = CursorLockMode.None;
+            EventSystem es = EventSystem.current;
+            if (es && es.enabled)
+            {
+                lockedEventSystem = es;
+                es.enabled = false;
+            }
+        }
+        else if (lockedEventSystem)
+        {
+            lockedEventSystem.enabled = true;
+            lockedEventSystem = null;
+        }
+    }
+
+    void RestoreAllRemoteSkins()
+    {
+        for (int i = 0; i < remoteSkins.Length; i++)
+            if (remoteSkins[i] != null) remoteSkins[i].Restore();
+    }
+
+    void OnDisable()
+    {
+        if (lockedEventSystem)
+        {
+            lockedEventSystem.enabled = true;
+            lockedEventSystem = null;
+        }
+        visual.Restore();
+        photo.Dispose();
+        randomizer.Dispose();
+        themes.Dispose();
+        skins.Dispose();
+        for (int i = 0; i < remoteSkins.Length; i++)
+            if (remoteSkins[i] != null) remoteSkins[i].Dispose();
+        SkinManager.ClearGlobalPrewarmCache();
+        icons.Restore();
+        duo.Dispose();
+        ping.Dispose();
+        skinSync.Dispose();
+        dualSense.Dispose();
+        Debug.Log("[Luz] parado");
+    }
+}
