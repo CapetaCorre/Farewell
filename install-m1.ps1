@@ -210,6 +210,13 @@ try {
     else {
         Write-Warning "THIRD-PARTY-NOTICES.md nao encontrado na raiz do repositorio. O zip ficou sem os avisos de licenca de terceiros. Nao distribua esse zip assim."
     }
+    $licensesSrc = Join-Path $PSScriptRoot 'licenses'
+    if (Test-Path $licensesSrc) {
+        Copy-Item -Path $licensesSrc -Destination (Join-Path $stage 'licenses') -Recurse -Force
+    }
+    else {
+        Write-Warning "Pasta licenses nao encontrada na raiz do repositorio. O zip ficou sem os textos originais das licencas. Nao distribua esse zip assim."
+    }
     $zipPath = Join-Path $pacoteDir 'Farewell_M1_1Zip.zip'
     if (Test-Path $zipPath) { Remove-Item -Path $zipPath -Force }
     [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath)

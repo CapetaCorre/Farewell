@@ -43,7 +43,7 @@ Extraia o zip na raiz do jogo (a pasta onde fica o `rwby-ge.exe`). Entram estes 
 - `winhttp.dll` e `doorstop_config.ini` na raiz do jogo.
 - `rwby-ge_Data\Farewell\Core\*.dll` (bootstrap, loader e bibliotecas de apoio).
 - `rwby-ge_Data\Plugins\farewell.dll`, `Farewell.hlsl` e os arquivos de apoio.
-- `THIRD-PARTY-NOTICES.md` com os avisos dos componentes de terceiros.
+- `THIRD-PARTY-NOTICES.md` com os avisos dos componentes de terceiros e a pasta `licenses\` com os textos originais das licenças.
 
 ### A partir do código
 

@@ -37,4 +37,4 @@ A separação das configurações por mod estava ligada de ponta a ponta (os qua
 3. Crash Guard: se o próprio `farewell.dll` falhar ao iniciar, nada é desativado sozinho e o aviso ainda diz "Mod suspeito desativado: farewell". `DisableVisualInConfig` continua sem uso. Ficou de fora por não ser possível testar.
 4. Ficaram para depois do teste em jogo: navegação explícita do uGUI, ajuste de valores pelo direcional do controle, fechar o menu Insert pelo controle, pausa no solo com painel nativo aberto.
 5. `install-loader.ps1` é o caminho antigo e não copia o Harmony. Usar `install-m1.ps1`. Não rodar os dois na mesma instalação.
-6. Antes de publicar uma release, copiar os arquivos LICENSE originais das dependências.
+6. Os textos originais das licenças já estão em `licenses\` e entram no zip do `install-m1.ps1` (mudança ainda não executada no Windows). Falta resolver a seção "Pendências de licença" do `THIRD-PARTY-NOTICES.md`.
