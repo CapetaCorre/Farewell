@@ -1,12 +1,95 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 internal sealed class LuzMenu
 {
     public delegate void VoidCallback();
     public delegate void BoolCallback(bool value);
 
+    Texture2D brand,shine;
+    readonly Texture2D[] logos = new Texture2D[5];
+    readonly bool[] triedLogo = new bool[5];
+    int hero;
+    public void ReleaseLogos()
+    {
+        for(int i=1;i<=4;i++) { SafeDestroy(ref logos[i]); triedLogo[i]=false; }
+        brand=null;
+    }
+    Texture2D Logo(int idx)
+    {
+        if (!triedLogo[idx])
+        {
+            triedLogo[idx]=true;
+            string file=idx==1 ? "Farewell.png" : "Farewell-"+AccentNames[idx]+".png";
+            string path=System.IO.Path.Combine(Application.dataPath,"Plugins/"+file);
+            try
+            {
+                if (System.IO.File.Exists(path))
+                {
+                    var data=System.IO.File.ReadAllBytes(path);
+                    logos[idx]=new Texture2D(2,2,TextureFormat.ARGB32,true);
+                    if (logos[idx].LoadImage(data,true)) logos[idx].filterMode=FilterMode.Trilinear;
+                    else SafeDestroy(ref logos[idx]);
+                }
+            }
+            catch(Exception ex) { SafeDestroy(ref logos[idx]); Debug.LogWarning("[Farewell] "+ex.Message); }
+        }
+        return logos[idx] || idx==1 ? logos[idx] : Logo(1);
+    }
+    Camera mirrorCamera;
+    RenderTexture mirror;
+    CommandBuffer capture;
+    float retryAt;
+    public void ReleaseMirror()
+    {
+        if (mirrorCamera && capture != null) mirrorCamera.RemoveCommandBuffer(CameraEvent.AfterEverything,capture);
+        if (capture != null) capture.Release();
+        if (mirror) { mirror.Release(); UnityEngine.Object.Destroy(mirror); }
+        capture = null; mirror = null; mirrorCamera = null;
+    }
+    public void SyncMirror(bool gpu)
+    {
+        if (!Open || gpu) { if (capture != null) ReleaseMirror(); return; }
+        if (mirrorCamera && mirrorCamera.isActiveAndEnabled && mirror && mirror.IsCreated()) return;
+        ReleaseMirror();
+        Camera cam = Camera.main;
+        if (!cam || cam.targetTexture || cam.orthographic)
+            foreach (Camera c in Camera.allCameras)
+                if (!c.targetTexture && !c.orthographic) { cam=c; break; }
+        if (!cam || cam.targetTexture) return;
+        mirrorCamera = cam;
+        mirror = new RenderTexture(Mathf.Max(64,Screen.width/8),Mathf.Max(48,Screen.height/8),0,RenderTextureFormat.ARGB32);
+        mirror.filterMode = FilterMode.Bilinear;
+        mirror.wrapMode = TextureWrapMode.Clamp;
+        if (!mirror.Create()) { ReleaseMirror(); retryAt=Time.realtimeSinceStartup+10f; return; }
+        capture = new CommandBuffer();
+        capture.name = "Farewell | reflexo";
+        capture.Blit(BuiltinRenderTextureType.CameraTarget,new RenderTargetIdentifier(mirror));
+        cam.AddCommandBuffer(CameraEvent.AfterEverything,capture);
+        Debug.Log("[Farewell] Reflexo em "+cam.name);
+    }
+    void Reflection(float strength)
+    {
+        if (Event.current.type != EventType.Repaint) return;
+        Color prev=GUI.color;
+        float w=winRect.width,h=winRect.height;
+        float u=1-winRect.center.x/Screen.width,v=1-winRect.center.y/Screen.height;
+        float du=w/Screen.width*(1.08f+.08f*strength),dv=h/Screen.height;
+        GUI.color=new Color(.88f,.95f,1,.54f);
+        if (mirror) for(int i=0;i<24;i++)
+        {
+            float t=(i+.5f)/24f,y=Mathf.Round(i*h/24),end=Mathf.Round((i+1)*h/24);
+            float dy=Mathf.Max(0,22-Mathf.Min(y,h-end));
+            float inset=22-Mathf.Sqrt(484-dy*dy);
+            float shift=.005f*strength*Mathf.Sin(4*t+Time.unscaledTime*.26f);
+            GUI.DrawTextureWithTexCoords(new Rect(inset,y,w-2*inset,end-y),mirror,
+                new Rect(u+du*.5f+shift,v+dv*(.5f-end/h),-du,dv*(end-y)/h));
+        }
+        GUI.color=prev;
+        GUI.DrawTexture(new Rect(5,5,w-10,h-10),shine);
+    }
     public bool Open;
     public Rect WinRect { get { return winRect; } }
 
@@ -23,15 +106,10 @@ internal sealed class LuzMenu
     Vector2 scroll;
 
     // Texturas procedurais cacheadas (sem vazamento ao trocar tema/fonte)
-    Texture2D texClear;
+    Texture2D texClear; GUIStyle railStyle, frostStyle, heroTint;
     Texture2D texWhite;
     Texture2D texFallbackGlass;
-    Texture2D texRail;
     Texture2D texCard;
-    Texture2D texPreviewFrame;
-    Texture2D texNavActive;
-    Texture2D texNavHover;
-    Texture2D texAccentBar;
     Texture2D texPill;
     Texture2D texPillHover;
     Texture2D texPillActive;
@@ -46,7 +124,6 @@ internal sealed class LuzMenu
     Texture2D[] tabIcons;
 
     GUIStyle winStyle;
-    GUIStyle railStyle;
     GUIStyle cardStyle;
     GUIStyle titleStyle;
     GUIStyle heroTitleStyle;
@@ -62,18 +139,16 @@ internal sealed class LuzMenu
     GUIStyle trackStyle;
     GUIStyle thumbStyle;
 
-    static readonly string[] Tabs =
-    {
-        "Oclusão & GI",
-        "Luz & Sombras",
-        "Reflexos",
-        "Pós-FX",
-        "Dupla & HUD",
-        "Skins",
-        "Config"
-    };
-
-    static readonly string[] LayoutNames = { "Sidebar", "Dock VisionOS", "Quick Bar" };
+    static readonly string[] Tabs = { "Skins", "Gráficos", "Controles", "Perfis", "Interface" };
+    static readonly int[] Symbols = {5,1,4,2,6};
+    static readonly string[] GraphicsPages = { "Luz", "Oclusão", "Reflexos", "Cor e lente" };
+    static readonly string[] InputPages = { "DualSense", "Dupla e HUD", "Ping" };
+    static readonly string[] LayoutNames = { "Lateral", "Faixa", "Barra rápida" };
+    int graphicsPage, inputPage;
+    float savedUntil, resetUntil;
+    int layout;
+    readonly Vector2[] positions = new Vector2[5];
+    static readonly Color[] Squad = { new Color(1,.18f,.31f), new Color(.79f,.92f,1), new Color(.62f,.45f,.95f), new Color(1,.70f,.19f) };
     static readonly string[] FontNames = { "Segoe UI", "Bahnschrift", "Cascadia", "Corbel", "Padrão" };
     static readonly string[] OsFontFamilies = { "Segoe UI Variable Display", "Bahnschrift", "Cascadia Code", "Corbel", "" };
     static readonly string[] FontSizeNames = { "Pequena", "Normal", "Grande" };
@@ -81,11 +156,11 @@ internal sealed class LuzMenu
     static readonly Color[] AccentColors =
     {
         new Color(0.96f, 0.98f, 1.00f, 0.92f), // Cristal
-        new Color(0.93f, 0.27f, 0.27f, 0.92f), // Ruby
+        new Color(0.77f, 0.11f, 0.22f, 0.92f), // Ruby
         new Color(0.49f, 0.83f, 0.99f, 0.92f), // Weiss
-        new Color(0.66f, 0.33f, 0.97f, 0.92f), // Blake
+        new Color(0.51f, 0.22f, 0.82f, 0.92f), // Blake
         new Color(0.96f, 0.62f, 0.04f, 0.94f), // Yang
-        new Color(0.06f, 0.73f, 0.51f, 0.92f), // Esmeralda
+        new Color(0.03f, 0.48f, 0.34f, 0.92f), // Esmeralda
         new Color(0.02f, 0.71f, 0.83f, 0.92f)  // Ciano
     };
     static readonly Color[] AccentBarColors =
@@ -143,55 +218,53 @@ internal sealed class LuzMenu
 
     void EnsureResources()
     {
-        if (texClear != null && winStyle != null && tabIcons != null && tabIcons.Length == Tabs.Length)
+        if (texWhite != null && winStyle != null && tabIcons != null && tabIcons.Length == Tabs.Length)
             return;
 
+        shine = new Texture2D(128,128,TextureFormat.ARGB32,false);
+        shine.wrapMode=TextureWrapMode.Clamp;
+        for(int y=0;y<128;y++) for(int x=0;x<128;x++)
+        {
+            float q=(x-.48f*y-19)/128f;
+            float a=.23f*Mathf.Exp(-q*q*24)+.09f*Mathf.Exp(-(q-.45f)*(q-.45f)*58);
+            shine.SetPixel(x,y,new Color(.84f,.94f,1,a));
+        }
+        shine.Apply(false,true);
         texClear = MakeSolid(new Color(0f, 0f, 0f, 0f));
         texWhite = MakeSolid(Color.white);
         texDivider = MakeSolid(new Color(1f, 1f, 1f, 0.15f));
 
         texFallbackGlass = MakeRoundedTex(64, 64, 22f,
-            new Color(0.10f, 0.13f, 0.18f, 0.80f),
+            new Color(0.44f, 0.57f, 0.71f, 0.76f),
             new Color(1.0f, 1.0f, 1.0f, 0.42f), 1.5f);
 
         // Trilho dedicado de vidro para Dock / Sidebar
-        texRail = MakeRoundedTex(48, 48, 14f,
+        var texRail = MakeRoundedTex(48, 48, 14f,
             new Color(0.05f, 0.07f, 0.11f, 0.34f),
             new Color(1.0f, 1.0f, 1.0f, 0.22f), 1.0f);
 
         // Card interno sutil
         texCard = MakeRoundedTex(48, 48, 12f,
-            new Color(0.06f, 0.08f, 0.12f, 0.26f),
+            new Color(0.09f, 0.16f, 0.26f, 0.34f),
             new Color(1.0f, 1.0f, 1.0f, 0.18f), 1.0f);
 
-        // Moldura escura arredondada 88x88 do preview de skin em destaque
-        texPreviewFrame = MakeRoundedTex(64, 64, 12f,
-            new Color(0.04f, 0.06f, 0.10f, 0.62f),
-            new Color(1.0f, 1.0f, 1.0f, 0.32f), 1.2f);
-
-        // Estados de navegacao
-        texNavHover = MakeRoundedTex(36, 36, 10f,
-            new Color(1.0f, 1.0f, 1.0f, 0.13f),
-            new Color(1.0f, 1.0f, 1.0f, 0.26f), 1.0f);
-        texNavActive = MakeRoundedTex(36, 36, 10f,
-            new Color(1.0f, 1.0f, 1.0f, 0.22f),
-            new Color(1.0f, 1.0f, 1.0f, 0.48f), 1.0f);
-        texAccentBar = MakeRoundedTex(8, 24, 3f,
-            Color.white, Color.white, 0.5f);
+        railStyle = new GUIStyle();
+        railStyle.normal.background = texRail;
+        railStyle.border = new RectOffset(14,14,14,14);
+        frostStyle = new GUIStyle();
+        frostStyle.normal.background = MakeRoundedTex(48,48,14,new Color(.76f,.88f,1,.18f),new Color(.92f,.98f,1,.56f),1.3f);
+        frostStyle.border = railStyle.border;
 
         // Botoes e segmentos
-        texPill = MakeRoundedTex(36, 36, 9f,
+        texPill = MakeRoundedTex(36, 36, 10f,
             new Color(1.0f, 1.0f, 1.0f, 0.12f),
             new Color(1.0f, 1.0f, 1.0f, 0.30f), 1.0f);
-        texPillHover = MakeRoundedTex(36, 36, 9f,
+        texPillHover = MakeRoundedTex(36, 36, 10f,
             new Color(1.0f, 1.0f, 1.0f, 0.24f),
             new Color(1.0f, 1.0f, 1.0f, 0.56f), 1.0f);
-        texPillActive = MakeRoundedTex(36, 36, 9f,
-            new Color(0.96f, 0.98f, 1.0f, 0.92f),
-            new Color(1.0f, 1.0f, 1.0f, 1.0f), 1.0f);
-        texPillGreen = MakeRoundedTex(36, 36, 9f,
-            new Color(0.18f, 0.74f, 0.44f, 0.76f),
-            new Color(0.72f, 1.0f, 0.84f, 0.88f), 1.0f);
+        texPillGreen = MakeRoundedTex(36, 36, 10f,
+            new Color(0.04f, 0.44f, 0.34f, 0.98f),
+            new Color(0.32f, 0.91f, 0.73f, 0.45f), 1.0f);
         texBadge = MakeRoundedTex(32, 32, 8f,
             new Color(1.0f, 1.0f, 1.0f, 0.14f),
             new Color(1.0f, 1.0f, 1.0f, 0.34f), 1.0f);
@@ -208,9 +281,6 @@ internal sealed class LuzMenu
         texSwitchOff = MakeRoundedTex(38, 20, 10f,
             new Color(0.08f, 0.10f, 0.15f, 0.45f),
             new Color(1.0f, 1.0f, 1.0f, 0.32f), 1.0f);
-        texSwitchOn = MakeRoundedTex(38, 20, 10f,
-            new Color(0.22f, 0.78f, 0.46f, 0.85f),
-            new Color(0.76f, 1.0f, 0.86f, 0.92f), 1.0f);
         texSwitchKnob = MakeCircleTex(16,
             new Color(1.0f, 1.0f, 1.0f, 0.98f),
             new Color(1.0f, 1.0f, 1.0f, 1.0f));
@@ -218,19 +288,17 @@ internal sealed class LuzMenu
         // 7 icones vetoriais procedurais 20x20 gerados uma unica vez (coloridos via GUI.color)
         tabIcons = new Texture2D[Tabs.Length];
         for (int i = 0; i < Tabs.Length; i++)
-            tabIcons[i] = MakeTabIcon(i, 20);
+            tabIcons[i] = MakeTabIcon(Symbols[i], 20);
 
+        heroTint = new GUIStyle();
+        heroTint.border=new RectOffset(22,22,22,22);
+        heroTint.normal.background=MakeRoundedTex(64,64,21,Color.white,Color.white,1);
         winStyle = new GUIStyle();
-        winStyle.normal.background = texClear;
-        winStyle.onNormal.background = texClear;
+        winStyle.border = new RectOffset(22,22,22,22);
+        winStyle.normal.background = texFallbackGlass;
+        winStyle.onNormal.background = texFallbackGlass;
         winStyle.padding = new RectOffset(16, 16, 14, 14);
         winStyle.margin = new RectOffset(0, 0, 0, 0);
-
-        railStyle = new GUIStyle();
-        railStyle.normal.background = texRail;
-        railStyle.border = new RectOffset(14, 14, 14, 14);
-        railStyle.padding = new RectOffset(6, 6, 8, 8);
-        railStyle.margin = new RectOffset(0, 0, 0, 0);
 
         cardStyle = new GUIStyle();
         cardStyle.normal.background = texCard;
@@ -314,7 +382,7 @@ internal sealed class LuzMenu
             wordWrap = false,
             alignment = TextAnchor.MiddleCenter,
             border = new RectOffset(9, 9, 9, 9),
-            padding = new RectOffset(9, 9, 4, 4),
+            padding = new RectOffset(5, 5, 2, 2),
             margin = new RectOffset(2, 2, 2, 2)
         };
         pillBtnStyle.normal.background = texPill;
@@ -338,17 +406,10 @@ internal sealed class LuzMenu
 
         trackStyle = new GUIStyle();
         trackStyle.normal.background = texTrack;
-        trackStyle.border = new RectOffset(5, 5, 3, 3);
-        trackStyle.fixedHeight = 7f;
-        trackStyle.margin = new RectOffset(4, 4, 9, 9);
-
+        trackStyle.border = new RectOffset(5,5,3,3);
         thumbStyle = new GUIStyle();
-        thumbStyle.normal.background = texThumb;
-        thumbStyle.hover.background = texThumb;
-        thumbStyle.active.background = texThumb;
-        thumbStyle.fixedWidth = 15f;
-        thumbStyle.fixedHeight = 15f;
-        thumbStyle.margin = new RectOffset(0, 0, 5, 5);
+        thumbStyle.normal.background = MakeRoundedTex(16,6,3,Color.white,Color.white,1);
+        thumbStyle.border = new RectOffset(3,3,3,3);
 
         appliedFont = -1;
         appliedFontSize = -1;
@@ -359,13 +420,13 @@ internal sealed class LuzMenu
     {
         int fIdx = Mathf.Clamp(cfg.MenuFont, 0, OsFontFamilies.Length - 1);
         int sIdx = Mathf.Clamp(cfg.MenuFontSize, 0, 2);
-        int aIdx = Mathf.Clamp(cfg.MenuAccent, 0, AccentColors.Length - 1);
+        int aIdx = hero>0 ? hero : Mathf.Clamp(cfg.MenuAccent, 0, AccentColors.Length - 1);
 
         if (appliedFont != fIdx || appliedFontSize != sIdx)
         {
             appliedFont = fIdx;
             appliedFontSize = sIdx;
-            int baseSize = sIdx == 0 ? 11 : (sIdx == 2 ? 14 : 12);
+            int baseSize = sIdx == 0 ? 12 : (sIdx == 2 ? 15 : 14);
 
             SafeDestroyFont(ref customFont);
             Font loaded = null;
@@ -391,8 +452,8 @@ internal sealed class LuzMenu
             for (int i = 0; i < allStyles.Length; i++)
                 if (allStyles[i] != null) allStyles[i].font = customFont;
 
-            titleStyle.fontSize = baseSize + 3;
-            heroTitleStyle.fontSize = baseSize + 2;
+            titleStyle.fontSize = baseSize + 6;
+            heroTitleStyle.fontSize = baseSize + 3;
             lblStyle.fontSize = baseSize;
             valStyle.fontSize = baseSize;
             navLabelStyle.fontSize = baseSize;
@@ -412,22 +473,15 @@ internal sealed class LuzMenu
             acBorder.a = 0.96f;
 
             // Destroi texturas dinamicas anteriores antes de recriar (zero vazamento de VRAM/RAM!)
-            SafeDestroy(ref texNavActive);
             SafeDestroy(ref texPillActive);
             SafeDestroy(ref texSwitchOn);
 
-            Color navFill = aIdx == 0
-                ? new Color(1.0f, 1.0f, 1.0f, 0.22f)
-                : new Color(ac.r, ac.g, ac.b, 0.28f);
-            Color navBorder = aIdx == 0
-                ? new Color(1.0f, 1.0f, 1.0f, 0.50f)
-                : new Color(acBorder.r, acBorder.g, acBorder.b, 0.65f);
-
-            texNavActive = MakeRoundedTex(36, 36, 10f, navFill, navBorder, 1.0f);
-            texPillActive = MakeRoundedTex(36, 36, 9f, ac, acBorder, 1.0f);
+            texPillActive = MakeRoundedTex(36, 36, 10f, ac, acBorder, 1.0f);
             Color swCol = aIdx == 0 ? new Color(0.22f, 0.78f, 0.46f, 0.85f) : ac;
             texSwitchOn = MakeRoundedTex(38, 20, 10f, swCol, Color.Lerp(swCol, Color.white, 0.4f), 1.0f);
 
+            pillBtnStyle.active.background = pillActiveStyle.active.background = pillGreenStyle.active.background = texPillActive;
+            pillBtnStyle.active.textColor = pillActiveStyle.active.textColor = pillGreenStyle.active.textColor = acText;
             pillActiveStyle.normal.background = texPillActive;
             pillActiveStyle.hover.background = texPillActive;
             pillActiveStyle.normal.textColor = acText;
@@ -446,51 +500,86 @@ internal sealed class LuzMenu
         VoidCallback onReloadShader, VoidCallback onTogglePreview, VoidCallback onToggleOnline,
         SkinManager skins = null, PlayerCharacter localPlayer = null, VoidCallback onExportSkin = null,
         VoidCallback onTogglePhotoMode = null, VoidCallback onToggleFittingRoom = null,
-        SkinRandomizer randomizer = null, DuoSkinSync skinSync = null, SkinThemesManager themes = null)
+        SkinRandomizer randomizer = null, DuoSkinSync skinSync = null, SkinThemesManager themes = null,
+        Duo duo = null)
     {
         if (!Open) return;
         EnsureResources();
+        if (Event.current.type == EventType.Layout || !brand)
+        {
+            string key = localPlayer ? SkinManager.DetectCharacterKey(localPlayer) : "";
+            hero = key=="Ruby" ? 1 : key=="Weiss" ? 2 : key=="Blake" ? 3 : key=="Yang" ? 4 : 0;
+            brand = Logo(hero==0 ? 1 : hero);
+        }
         ApplyMenuTheme(cfg);
 
-        if (!posInit)
+        if (!posInit || Event.current.type == EventType.Layout)
         {
-            posInit = true;
-            float targetX = Mathf.Max(20f, Screen.width - winRect.width - 28f);
-            float targetY = Mathf.Clamp(76f, 20f, Mathf.Max(20f, Screen.height - winRect.height - 20f));
-            winRect.x = targetX;
-            winRect.y = targetY;
+            layout = cfg.MenuLayout;
+            if (layout == 0 && Screen.width < 780) layout = 1;
+            winRect.width = Mathf.Min(layout == 2 ? 620 : layout == 0 ? 756 : 632, Screen.width - 16);
+            winRect.height = layout == 2 ? 62 : Mathf.Min(656, Screen.height - 16);
+            if (!posInit)
+            {
+                posInit = true;
+                winRect.x = Screen.width - winRect.width - 28;
+                winRect.y = 60;
+            }
+            winRect.x = Mathf.Clamp(winRect.x, 8, Screen.width - winRect.width - 8);
+            winRect.y = Mathf.Clamp(winRect.y, 8, Screen.height - winRect.height - 8);
         }
-
-        if (cfg.MenuLayout == 2)
-        {
-            winRect.width = Mathf.Min(650f, Screen.width - 24f);
-            winRect.height = 68f;
-        }
-        else if (cfg.MenuLayout == 1)
-        {
-            winRect.width = Mathf.Min(626f, Screen.width - 24f);
-            winRect.height = Mathf.Min(524f, Screen.height - 24f);
-        }
-        else
-        {
-            winRect.width = Mathf.Min(710f, Screen.width - 24f);
-            winRect.height = Mathf.Min(534f, Screen.height - 24f);
-        }
-        winRect.x = Mathf.Clamp(winRect.x, 8f, Mathf.Max(8f, Screen.width - winRect.width - 8f));
-        winRect.y = Mathf.Clamp(winRect.y, 8f, Mathf.Max(8f, Screen.height - winRect.height - 8f));
-
-        winStyle.normal.background = gpuGlassActive ? texClear : texFallbackGlass;
-        winStyle.onNormal.background = winStyle.normal.background;
-        winStyle.border = gpuGlassActive ? new RectOffset(0, 0, 0, 0) : new RectOffset(22, 22, 22, 22);
-
+        Color oldColor = GUI.color;
+        winStyle.normal.background = winStyle.onNormal.background = gpuGlassActive ? texClear : texFallbackGlass;
         Matrix4x4 oldMatrix = GUI.matrix;
         GUI.matrix = Matrix4x4.identity;
         GUI.color = Color.white;
 
-        winRect = GUI.Window(94821, winRect, id => DrawWindow(cfg, configPath, onToggleVisual, onTogglePs5, onReloadShader, onTogglePreview, onToggleOnline, skins, localPlayer, onExportSkin, onTogglePhotoMode, onToggleFittingRoom, randomizer, skinSync, themes),
-            "", winStyle);
+        // Draw synchronously before Luz consumes the remaining mouse event.
+        GUI.BeginGroup(winRect, GUIContent.none, winStyle);
+        try
+        {
+            if (!gpuGlassActive) Reflection(cfg.GlassRefraction);
+            if (hero>0 && Event.current.type==EventType.Repaint)
+            {
+                Color tint=AccentBarColors[hero];
+                tint.a=.105f;
+                GUI.color=tint;
+                GUI.Box(new Rect(1,1,winRect.width-2,winRect.height-2),GUIContent.none,heroTint);
+                GUI.color=Color.white;
+            }
+            DrawWindow(cfg, configPath, onToggleVisual, onTogglePs5, onReloadShader, onTogglePreview, onToggleOnline, skins, localPlayer, onExportSkin, onTogglePhotoMode, onToggleFittingRoom, randomizer, skinSync, themes, duo);
+        }
+        finally
+        {
+            GUI.EndGroup();
+            GUI.matrix = oldMatrix;
+            GUI.color = oldColor;
+        }
+    }
 
-        GUI.matrix = oldMatrix;
+    void DragHeader(Rect zone)
+    {
+        Event e = Event.current;
+        int id = GUIUtility.GetControlID(94821, FocusType.Passive);
+        if (e.type == EventType.MouseDown && e.button == 0 && zone.Contains(e.mousePosition))
+        {
+            GUIUtility.hotControl = id;
+            e.Use();
+        }
+        else if (GUIUtility.hotControl == id)
+        {
+            if (e.type == EventType.MouseDrag)
+            {
+                winRect.x += e.delta.x;
+                winRect.y += e.delta.y;
+                e.Use();
+            }
+            else if (e.type == EventType.MouseUp)
+            {
+                GUIUtility.hotControl = 0;
+                e.Use();
+            }
+        }
     }
 
     void DrawWindow(LuzConfig cfg, string configPath,
@@ -498,265 +587,104 @@ internal sealed class LuzMenu
         VoidCallback onReloadShader, VoidCallback onTogglePreview, VoidCallback onToggleOnline,
         SkinManager skins, PlayerCharacter localPlayer, VoidCallback onExportSkin,
         VoidCallback onTogglePhotoMode, VoidCallback onToggleFittingRoom,
-        SkinRandomizer randomizer, DuoSkinSync skinSync, SkinThemesManager themes)
+        SkinRandomizer randomizer, DuoSkinSync skinSync, SkinThemesManager themes,
+        Duo duo)
     {
-        tab = Mathf.Clamp(tab, 0, Tabs.Length - 1);
-
-        // Modo Quick Bar (compacto)
-        if (cfg.MenuLayout == 2)
+        float w = winRect.width, h = winRect.height;
+        Color accent = AccentBarColors[appliedAccent];
+        if (brand) GUI.DrawTexture(new Rect(16,8,172,43),brand);
+        else GUI.Label(new Rect(20,10,158,40),"FAREWELL",titleStyle);
+        if (layout == 2)
         {
-            GUILayout.BeginHorizontal(GUILayout.Height(36));
-            ShadowLabel("Luz da Dupla", titleStyle, GUILayout.Width(108), GUILayout.Height(30));
-            bool nv = GUILayout.Toggle(cfg.VisualEnabled, cfg.VisualEnabled ? "Visual ON" : "Visual OFF",
-                cfg.VisualEnabled ? pillGreenStyle : pillBtnStyle, GUILayout.Width(84), GUILayout.Height(28));
-            if (nv != cfg.VisualEnabled) { cfg.VisualEnabled = nv; if (onToggleVisual != null) onToggleVisual(nv); }
-            if (GUILayout.Button("Foto (" + cfg.PhotoModeKey + ")", pillBtnStyle, GUILayout.Width(86), GUILayout.Height(28)))
-                if (onTogglePhotoMode != null) onTogglePhotoMode();
-            if (GUILayout.Button("Provador", pillBtnStyle, GUILayout.Width(76), GUILayout.Height(28)))
-                if (onToggleFittingRoom != null) onToggleFittingRoom();
-            if (GUILayout.Button("Dupla F11", cfg.DuoOnline ? pillActiveStyle : pillBtnStyle, GUILayout.Width(82), GUILayout.Height(28)))
-                if (onToggleOnline != null) onToggleOnline();
-            GUILayout.FlexibleSpace();
-            if (GUILayout.Button("Expandir ▾", pillActiveStyle, GUILayout.Width(88), GUILayout.Height(28)))
-                cfg.MenuLayout = lastLayout == 0 ? 0 : 1;
-            GUILayout.EndHorizontal();
-            GUI.DragWindow(new Rect(0, 0, winRect.width, 68));
+            if (GUI.Button(new Rect(193,15,104,32), "Foto  " + cfg.PhotoModeKey, pillBtnStyle) && onTogglePhotoMode != null) onTogglePhotoMode();
+            if (GUI.Button(new Rect(302,15,99,32), "Provador", pillBtnStyle) && onToggleFittingRoom != null) onToggleFittingRoom();
+            VisualButton(406,15,cfg,onToggleVisual);
+            if (GUI.Button(new Rect(w-93,15,78,32), "Abrir", pillActiveStyle)) cfg.MenuLayout = lastLayout;
+            DragHeader(new Rect(0,0,190,62));
             return;
         }
-
-        // Cabecalho limpo (arrastavel)
-        GUILayout.BeginHorizontal(GUILayout.Height(28));
-        ShadowLabel("Farewell", titleStyle, GUILayout.Width(86), GUILayout.Height(26));
-        GUILayout.Label(LuzDaDupla.BuildId, badgeStyle, GUILayout.Height(21));
-        GUILayout.Space(6);
-        ShadowLabel("•  " + Tabs[tab], subTitleStyle, GUILayout.Height(24));
-        GUILayout.FlexibleSpace();
-        if (GUILayout.Button(cfg.MenuLayout == 1 ? "Sidebar" : "Dock", pillBtnStyle, GUILayout.Width(64), GUILayout.Height(22)))
+        GUI.Label(new Rect(198,13,100,34), LuzDaDupla.BuildId, subTitleStyle);
+        if (GUI.Button(new Rect(w-224,14,112,31), "Barra rápida", pillBtnStyle))
+        { lastLayout = layout; cfg.MenuLayout = 2; }
+        if (GUI.Button(new Rect(w-106,14,90,31), "Fechar  Ins", pillBtnStyle)) Open = false;
+        Paint(new Rect(16,59,w-32,1),new Color(1,1,1,.15f));
+        bool side = layout == 0;
+        GUI.Box(side ? new Rect(12,70,147,248) : new Rect(12,64,w-24,48),GUIContent.none,railStyle);
+        for (int i=0;i<Tabs.Length;i++)
         {
-            cfg.MenuLayout = cfg.MenuLayout == 1 ? 0 : 1;
-            lastLayout = cfg.MenuLayout;
-        }
-        if (GUILayout.Button("Mini ▴", pillBtnStyle, GUILayout.Width(54), GUILayout.Height(22)))
-        {
-            lastLayout = cfg.MenuLayout;
-            cfg.MenuLayout = 2;
-        }
-        GUILayout.Label("Insert", badgeStyle, GUILayout.Height(21));
-        GUILayout.EndHorizontal();
-
-        GUILayout.Space(8);
-        DrawDivider();
-        GUILayout.Space(8);
-
-        // Corpo principal: Trilho dedicado de vidro (Dock 54px OU Sidebar 148px) + Conteudo direito
-        GUILayout.BeginHorizontal(GUILayout.ExpandHeight(true));
-
-        int accentIdx = Mathf.Clamp(cfg.MenuAccent, 0, AccentBarColors.Length - 1);
-        Color accentBarCol = AccentBarColors[accentIdx];
-
-        if (cfg.MenuLayout == 1)
-        {
-            // Trilho Dock VisionOS (54px, centralizacao matematica exata dos icones 20x20 dentro de 42x40)
-            GUILayout.BeginVertical(railStyle, GUILayout.Width(54), GUILayout.ExpandHeight(true));
-            for (int i = 0; i < Tabs.Length; i++)
+            float step = (w-32)/Tabs.Length;
+            Rect r = side ? new Rect(16,76+i*48,139,43) : new Rect(16+i*step,68,step-2,40);
+            bool active = tab == i;
+            if (GUI.Button(r, GUIContent.none, GUIStyle.none) && !active)
             {
-                if (DrawDockIconItem(i, tab == i, accentBarCol))
-                {
-                    if (tab != i) { tab = i; scroll = Vector2.zero; }
-                }
-                if (i < Tabs.Length - 1) GUILayout.Space(4);
+                positions[tab] = scroll;
+                tab = i;
+                scroll = positions[i];
+                resetUntil = 0;
             }
-            GUILayout.FlexibleSpace();
-            DrawDivider();
-            GUILayout.Space(5);
-            if (GUILayout.Button(new GUIContent("P" + (profileIdx + 1), "Alternar Perfil: " + ProfileLabels[profileIdx]),
-                pillBtnStyle, GUILayout.Width(42), GUILayout.Height(26)))
-            {
-                profileIdx = (profileIdx + 1) % ProfileLabels.Length;
-                LoadSelectedProfile(cfg, configPath, skins);
-            }
-            GUILayout.EndVertical();
-            GUILayout.Space(10);
+            if (active || r.Contains(Event.current.mousePosition))
+                GUI.Box(r,GUIContent.none,active ? frostStyle : railStyle);
+            if (active) Paint(side ? new Rect(r.x,r.y+6,3,r.height-12) : new Rect(r.center.x-18,r.yMax-4,36,3), hero>0 ? accent : Squad[i%4]);
+            GUI.color = active ? accent : new Color(.76f,.81f,.91f);
+            GUI.DrawTexture(new Rect(r.x+10,r.center.y-9,18,18),tabIcons[i]);
+            GUI.Label(new Rect(r.x+34,r.y,r.width-35,r.height),Tabs[i],navLabelStyle);
+            GUI.color = Color.white;
         }
-        else
-        {
-            // Trilho Sidebar Classica (148px, icone 18x18 + rotulo alinhado + barra lateral 3px na cor de destaque)
-            GUILayout.BeginVertical(railStyle, GUILayout.Width(148), GUILayout.ExpandHeight(true));
-            for (int i = 0; i < Tabs.Length; i++)
-            {
-                if (DrawSidebarNavItem(i, tab == i, accentBarCol))
-                {
-                    if (tab != i) { tab = i; scroll = Vector2.zero; }
-                }
-                if (i < Tabs.Length - 1) GUILayout.Space(3);
-            }
-
-            GUILayout.FlexibleSpace();
-            DrawDivider();
-            GUILayout.Space(6);
-
-            // Atalho rapido do perfil atual no rodape da sidebar (gerenciamento completo fica na aba Config)
-            GUILayout.BeginHorizontal();
-            ShadowLabel("Perfil:", subTitleStyle, GUILayout.Width(40), GUILayout.Height(22));
-            if (GUILayout.Button(ProfileLabels[profileIdx], pillBtnStyle, GUILayout.Height(22), GUILayout.ExpandWidth(true)))
-            {
-                profileIdx = (profileIdx + 1) % ProfileLabels.Length;
-                LoadSelectedProfile(cfg, configPath, skins);
-            }
-            GUILayout.EndHorizontal();
-            GUILayout.EndVertical();
-            GUILayout.Space(12);
-        }
-
-        // Area de conteudo com scroll amplo
-        GUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-        scroll = GUILayout.BeginScrollView(scroll, GUILayout.ExpandHeight(true));
+        float left = side ? 168 : 16, top = side ? 76 : 120;
+        GUILayout.BeginArea(new Rect(left,top,w-left-16,h-top-70));
+        scroll = GUILayout.BeginScrollView(scroll,false,false, GUILayout.ExpandHeight(true));
         switch (tab)
         {
-            case 0: DrawAoTab(cfg); break;
-            case 1: DrawLightTab(cfg); break;
-            case 2: DrawShaderTab(cfg); break;
-            case 3: DrawPostTab(cfg); break;
-            case 4: DrawControlTab(cfg, onTogglePs5, onTogglePreview, onToggleOnline); break;
-            case 5: DrawSkinsTab(cfg, skins, localPlayer, onExportSkin, onTogglePhotoMode, onToggleFittingRoom, randomizer, skinSync, themes); break;
-            case 6: DrawConfigTab(cfg, configPath, skins); break;
+            case 0:
+                DrawSkinsTab(cfg, skins, localPlayer, onExportSkin, onTogglePhotoMode, onToggleFittingRoom, randomizer, skinSync, themes);
+                break;
+            case 1:
+                graphicsPage = Sections(graphicsPage,GraphicsPages);
+                if (graphicsPage == 0) DrawLightTab(cfg);
+                else if (graphicsPage == 1) DrawAoTab(cfg);
+                else if (graphicsPage == 2) DrawShaderTab(cfg);
+                else DrawPostTab(cfg);
+                break;
+            case 2:
+                inputPage = Sections(inputPage, InputPages);
+                DrawControlTab(cfg,onTogglePs5,onTogglePreview,onToggleOnline,duo);
+                break;
+            case 3: DrawProfiles(cfg,configPath,skins); break;
+            case 4: DrawConfigTab(cfg,configPath,skins); break;
         }
         GUILayout.EndScrollView();
-        GUILayout.EndVertical();
-
-        GUILayout.EndHorizontal();
-
-        GUILayout.Space(8);
-        DrawDivider();
-        GUILayout.Space(8);
-
-        // Rodape enxuto
-        GUILayout.BeginHorizontal(GUILayout.Height(28));
-        bool newVis = GUILayout.Toggle(cfg.VisualEnabled, cfg.VisualEnabled ? "Visual: ON" : "Visual: OFF",
-            cfg.VisualEnabled ? pillGreenStyle : pillBtnStyle, GUILayout.Width(104), GUILayout.Height(28));
-        if (newVis != cfg.VisualEnabled)
-        {
-            cfg.VisualEnabled = newVis;
-            if (onToggleVisual != null) onToggleVisual(newVis);
-        }
-        if (!string.IsNullOrEmpty(GUI.tooltip))
-        {
-            GUILayout.Space(8);
-            ShadowLabel(GUI.tooltip, subTitleStyle, GUILayout.Height(26));
-        }
-        GUILayout.FlexibleSpace();
-        if (GUILayout.Button("Reload HLSL (F9)", pillBtnStyle, GUILayout.Width(116), GUILayout.Height(28)))
-        {
-            if (onReloadShader != null) onReloadShader();
-        }
-        if (GUILayout.Button("Salvar", pillActiveStyle, GUILayout.Width(76), GUILayout.Height(28)))
-        {
-            cfg.Save(configPath);
-        }
-        if (GUILayout.Button("Resetar", pillBtnStyle, GUILayout.Width(76), GUILayout.Height(28)))
-        {
-            cfg.ResetDefaults();
-        }
-        GUILayout.EndHorizontal();
-
-        GUI.DragWindow(new Rect(0, 0, winRect.width, 36));
+        GUILayout.EndArea();
+        Paint(new Rect(16,h-58,w-32,1),new Color(1,1,1,.15f));
+        VisualButton(16,h-45,cfg,onToggleVisual);
+        if (tab == 0 && skinSection != 0 && GUI.Button(new Rect(134,h-45,134,32),"Foto  " + cfg.PhotoModeKey,pillBtnStyle) && onTogglePhotoMode != null) onTogglePhotoMode();
+        if (tab == 1 && GUI.Button(new Rect(136,h-45,176,32), "Recarregar shader  F9", pillBtnStyle) && onReloadShader != null) onReloadShader();
+        if (GUI.Button(new Rect(w-160,h-45,144,32),Time.realtimeSinceStartup < savedUntil ? "Salvo" : "Salvar ajustes",pillActiveStyle))
+        { cfg.Save(configPath); savedUntil = Time.realtimeSinceStartup + 1.6f; }
+        DragHeader(new Rect(0,0,w-230,56));
     }
 
-    bool DrawDockIconItem(int index, bool active, Color accentCol)
+    void VisualButton(float x,float y,LuzConfig cfg,BoolCallback callback)
     {
-        Rect r = GUILayoutUtility.GetRect(42f, 40f, GUILayout.Width(42f), GUILayout.Height(40f));
-        Event ev = Event.current;
-        bool hover = r.Contains(ev.mousePosition);
-
-        if (ev.type == EventType.Repaint)
-        {
-            if (active && texNavActive != null)
-                GUI.DrawTexture(r, texNavActive);
-            else if (hover && texNavHover != null)
-                GUI.DrawTexture(r, texNavHover);
-
-            if (active && texAccentBar != null)
-            {
-                Color prev = GUI.color;
-                GUI.color = accentCol;
-                GUI.DrawTexture(new Rect(r.x + 1f, r.y + 9f, 3.5f, r.height - 18f), texAccentBar);
-                GUI.color = prev;
-            }
-
-            Texture2D icon = (tabIcons != null && index < tabIcons.Length) ? tabIcons[index] : null;
-            if (icon != null)
-            {
-                const float ISz = 20f;
-                Rect ir = new Rect(
-                    Mathf.Round(r.x + (r.width - ISz) * 0.5f),
-                    Mathf.Round(r.y + (r.height - ISz) * 0.5f),
-                    ISz, ISz);
-
-                Color prev = GUI.color;
-                GUI.color = active ? accentCol : (hover ? Color.white : new Color(0.88f, 0.92f, 1.0f, 0.76f));
-                GUI.DrawTexture(ir, icon, ScaleMode.ScaleToFit, true);
-                GUI.color = prev;
-            }
-        }
-
-        // Registra tooltip limpo para o rodape sem deslocar o icone
-        GUI.Label(r, new GUIContent("", Tabs[index]), GUIStyle.none);
-
-        if (ev.type == EventType.MouseDown && ev.button == 0 && hover)
-        {
-            ev.Use();
-            return true;
-        }
-        return false;
+        if (!GUI.Button(new Rect(x,y,110,32),cfg.VisualEnabled ? "Visual ligado" : "Visual off",cfg.VisualEnabled ? pillGreenStyle : pillBtnStyle)) return;
+        cfg.VisualEnabled = !cfg.VisualEnabled;
+        if (callback != null) callback(cfg.VisualEnabled);
     }
 
-    bool DrawSidebarNavItem(int index, bool active, Color accentCol)
+    void Paint(Rect r,Color c)
     {
-        Rect r = GUILayoutUtility.GetRect(136f, 32f, GUILayout.ExpandWidth(true), GUILayout.Height(32f));
-        Event ev = Event.current;
-        bool hover = r.Contains(ev.mousePosition);
+        if (Event.current.type != EventType.Repaint) return;
+        Color old = GUI.color;
+        GUI.color = c;
+        GUI.DrawTexture(r,texWhite);
+        GUI.color = old;
+    }
 
-        if (ev.type == EventType.Repaint)
-        {
-            if (active && texNavActive != null)
-                GUI.DrawTexture(r, texNavActive);
-            else if (hover && texNavHover != null)
-                GUI.DrawTexture(r, texNavHover);
-
-            if (active && texAccentBar != null)
-            {
-                Color prev = GUI.color;
-                GUI.color = accentCol;
-                GUI.DrawTexture(new Rect(r.x + 2f, r.y + 7f, 3.5f, r.height - 14f), texAccentBar);
-                GUI.color = prev;
-            }
-
-            Texture2D icon = (tabIcons != null && index < tabIcons.Length) ? tabIcons[index] : null;
-            if (icon != null)
-            {
-                const float ISz = 18f;
-                Rect ir = new Rect(r.x + 11f, Mathf.Round(r.y + (r.height - ISz) * 0.5f), ISz, ISz);
-                Color prev = GUI.color;
-                GUI.color = active ? accentCol : (hover ? Color.white : new Color(0.86f, 0.91f, 1.0f, 0.76f));
-                GUI.DrawTexture(ir, icon, ScaleMode.ScaleToFit, true);
-                GUI.color = prev;
-            }
-
-            Rect tr = new Rect(r.x + 36f, r.y, r.width - 40f, r.height);
-            navLabelStyle.fontStyle = active ? FontStyle.Bold : FontStyle.Normal;
-            // Sombra leve
-            navLabelStyle.normal.textColor = new Color(0f, 0f, 0f, 0.52f);
-            GUI.Label(new Rect(tr.x + 1f, tr.y + 1f, tr.width, tr.height), Tabs[index], navLabelStyle);
-            navLabelStyle.normal.textColor = active ? Color.white : (hover ? Color.white : new Color(0.90f, 0.94f, 1.0f, 0.84f));
-            GUI.Label(tr, Tabs[index], navLabelStyle);
-        }
-
-        if (ev.type == EventType.MouseDown && ev.button == 0 && hover)
-        {
-            ev.Use();
-            return true;
-        }
-        return false;
+    int Sections(int current,string[] names)
+    {
+        int next = PillSegmented(current,names);
+        if (next != current) scroll = Vector2.zero;
+        GUILayout.Space(9);
+        return next;
     }
 
     void LoadSelectedProfile(LuzConfig cfg, string configPath, SkinManager skins)
@@ -778,31 +706,37 @@ internal sealed class LuzMenu
         }
     }
 
-    // ---- Abas 0..4 (Graficos & Dupla) ----
+    // ---- Abas (Graficos & Dupla) ----
 
     void DrawAoTab(LuzConfig cfg)
     {
         BeginCard("OCLUSÃO & ILUMINAÇÃO INDIRETA");
         cfg.AoMode = PillSegmented(cfg.AoMode, AoNames);
+        if (cfg.AoMode == 0)
+        {
+            LabelRow("Ative um método para ajustar a sombra de contato.", subTitleStyle);
+            EndCard();
+            return;
+        }
         GUILayout.Space(8);
         cfg.AoIntensity = Slider("Intensidade Oclusão", cfg.AoIntensity, 0f, 2.5f);
         cfg.AoRadius = Slider("Raio Oclusão", cfg.AoRadius, 0.1f, 1.5f);
-        cfg.GiBounce = Slider("Força SSGI / Bounce", cfg.GiBounce, 0f, 1.2f);
-        cfg.RayMarchSteps = Mathf.RoundToInt(Slider("Passos RayMarch (SSGI/SSR)", cfg.RayMarchSteps, 4f, 20f, "F0"));
+        if (cfg.AoMode == 4) cfg.GiBounce = Slider("Luz indireta", cfg.GiBounce, 0f, 1.2f);
+        cfg.RayMarchSteps = Mathf.RoundToInt(Slider("Passos de SSGI e SSR", cfg.RayMarchSteps, 4f, 20f, "F0"));
         EndCard();
     }
 
     void DrawLightTab(LuzConfig cfg)
     {
         BeginCard("TEMPO & DESEMPENHO");
-        cfg.DisableVSync = SwitchRow(cfg.DisableVSync, "Desativar VSync (Destravar 60 FPS)");
+        cfg.DisableVSync = SwitchRow(cfg.DisableVSync, "Desativar sincronização vertical");
         cfg.DayNightCycle = SwitchRow(cfg.DayNightCycle, "Ciclo Dia/Noite Acelerado");
 
         int hh = Mathf.FloorToInt(cfg.TimeOfDay);
         int mm = Mathf.FloorToInt((cfg.TimeOfDay - hh) * 60f);
         GUILayout.BeginHorizontal(GUILayout.Height(26));
-        ShadowLabel("Hora: " + hh.ToString("00") + ":" + mm.ToString("00"), lblStyle, GUILayout.Width(92));
-        cfg.TimeOfDay = GUILayout.HorizontalSlider(cfg.TimeOfDay, 0f, 23.99f, trackStyle, thumbStyle, GUILayout.ExpandWidth(true));
+        LabelRow("Hora: " + hh.ToString("00") + ":" + mm.ToString("00"), lblStyle, GUILayout.Width(92));
+        cfg.TimeOfDay = GlassSlider(cfg.TimeOfDay,0f,23.99f);
         if (GUILayout.Button("6h", pillBtnStyle, GUILayout.Width(34), GUILayout.Height(22))) cfg.TimeOfDay = 6f;
         if (GUILayout.Button("12h", pillBtnStyle, GUILayout.Width(38), GUILayout.Height(22))) cfg.TimeOfDay = 12f;
         if (GUILayout.Button("18h", pillBtnStyle, GUILayout.Width(38), GUILayout.Height(22))) cfg.TimeOfDay = 18f;
@@ -834,7 +768,7 @@ internal sealed class LuzMenu
         cfg.ShadowStrength = Slider("Força da Sombra", cfg.ShadowStrength, 0.2f, 1.0f);
         cfg.ShadowDistance = Slider("CSM Shadow Distance", cfg.ShadowDistance, 50f, 500f, "F0");
         GUILayout.BeginHorizontal(GUILayout.Height(26));
-        ShadowLabel("CSM Cascades", lblStyle, GUILayout.Width(140));
+        LabelRow("CSM Cascades", lblStyle, GUILayout.Width(140));
         if (GUILayout.Button("2 Cascades", cfg.ShadowCascades == 2 ? pillActiveStyle : pillBtnStyle, GUILayout.Height(24))) cfg.ShadowCascades = 2;
         if (GUILayout.Button("4 Cascades", cfg.ShadowCascades == 4 ? pillActiveStyle : pillBtnStyle, GUILayout.Height(24))) cfg.ShadowCascades = 4;
         GUILayout.EndHorizontal();
@@ -873,64 +807,82 @@ internal sealed class LuzMenu
         EndCard();
     }
 
-    void DrawControlTab(LuzConfig cfg, BoolCallback onTogglePs5, VoidCallback onTogglePreview, VoidCallback onToggleOnline)
+    void DrawControlTab(LuzConfig cfg, BoolCallback onTogglePs5, VoidCallback onTogglePreview, VoidCallback onToggleOnline, Duo duo)
     {
-        BeginCard("DUALSENSE & ÍCONES");
-        bool ps5 = SwitchRow(cfg.Ps5Icons, "Ícones PlayStation 5 (F5)");
-        if (ps5 != cfg.Ps5Icons)
+        if (inputPage == 0)
         {
-            cfg.Ps5Icons = ps5;
-            if (onTogglePs5 != null) onTogglePs5(ps5);
+            BeginCard("DUALSENSE & ÍCONES");
+            bool ps5 = SwitchRow(cfg.Ps5Icons, "Ícones PlayStation 5 (F5)");
+            if (ps5 != cfg.Ps5Icons)
+            {
+                cfg.Ps5Icons = ps5;
+                if (onTogglePs5 != null) onTogglePs5(ps5);
+            }
+            cfg.DualSenseTriggers = SwitchRow(cfg.DualSenseTriggers, "Gatilhos Adaptativos (L2/R2)");
+            cfg.DualSenseLed = SwitchRow(cfg.DualSenseLed, "Barra de LED (Cor da Personagem)");
+            cfg.DualSenseRumble = Slider("Força da Vibração", cfg.DualSenseRumble, 0f, 1.5f);
+            EndCard();
         }
-        cfg.DualSenseTriggers = SwitchRow(cfg.DualSenseTriggers, "Gatilhos Adaptativos (L2/R2)");
-        cfg.DualSenseLed = SwitchRow(cfg.DualSenseLed, "Barra de LED (Cor da Personagem)");
-        cfg.DualSenseRumble = Slider("Força da Vibração", cfg.DualSenseRumble, 0f, 1.5f);
-        EndCard();
 
-        BeginCard("HUD DA DUPLA & ONLINE (F11)");
-        cfg.DuoDirection = SwitchRow(cfg.DuoDirection, "Seta de Direção fora da tela (F1)");
-        cfg.DuoAura = SwitchRow(cfg.DuoAura, "Aviso de Aura Baixa (F2)");
-        cfg.DuoSpecial = SwitchRow(cfg.DuoSpecial, "Aviso de Especial Pronto (F3)");
-        cfg.DuoSynergyAlert = SwitchRow(cfg.DuoSynergyAlert, "Alerta de Sinergia: DUPLA PRONTA");
-        cfg.DuoShareSkin = SwitchRow(cfg.DuoShareSkin, "Sincronizar Skin Independente (F11)");
-        cfg.HudShowDistance = SwitchRow(cfg.HudShowDistance, "Mostrar Distância no Marcador");
-        cfg.HudCompactMode = SwitchRow(cfg.HudCompactMode, "Modo Discreto (HUD Compacto)");
-        cfg.HudReduceMotion = SwitchRow(cfg.HudReduceMotion, "Reduzir Animação do HUD");
-        cfg.HudScale = Slider("Escala do HUD", cfg.HudScale, 0.6f, 1.8f);
-        cfg.HudOpacity = Slider("Opacidade do HUD", cfg.HudOpacity, 0.2f, 1.0f);
-        cfg.LowAuraThreshold = Mathf.RoundToInt(Slider("Limiar Aura Baixa (%)", cfg.LowAuraThreshold, 10f, 50f, "F0"));
-        GUILayout.Space(4);
-        GUILayout.BeginHorizontal();
-        if (GUILayout.Button("Prévia HUD (F6)", pillBtnStyle, GUILayout.Height(26)))
+        if (inputPage == 1)
         {
-            if (onTogglePreview != null) onTogglePreview();
+            BeginCard("HUD DA DUPLA & ONLINE (F11)");
+            cfg.DuoDirection = SwitchRow(cfg.DuoDirection, "Seta de Direção fora da tela (F1)");
+            cfg.DuoAura = SwitchRow(cfg.DuoAura, "Aviso de Aura Baixa (F2)");
+            cfg.DuoSpecial = SwitchRow(cfg.DuoSpecial, "Aviso de Especial Pronto (F3)");
+            cfg.DuoSynergyAlert = SwitchRow(cfg.DuoSynergyAlert, "Alerta de Sinergia: DUPLA PRONTA");
+            cfg.DuoShareSkin = SwitchRow(cfg.DuoShareSkin, "Sincronizar Skin Independente (F11)");
+            cfg.HudShowDistance = SwitchRow(cfg.HudShowDistance, "Mostrar Distância no Marcador");
+            cfg.HudCompactMode = SwitchRow(cfg.HudCompactMode, "Modo Discreto (HUD Compacto)");
+            cfg.HudReduceMotion = SwitchRow(cfg.HudReduceMotion, "Reduzir Animação do HUD");
+            cfg.HudScale = Slider("Escala do HUD", cfg.HudScale, 0.6f, 1.8f);
+            cfg.HudOpacity = Slider("Opacidade do HUD", cfg.HudOpacity, 0.2f, 1.0f);
+            cfg.LowAuraThreshold = Mathf.RoundToInt(Slider("Limiar Aura Baixa (%)", cfg.LowAuraThreshold, 10f, 50f, "F0"));
+            GUILayout.Space(4);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Prévia HUD (F6)", pillBtnStyle, GUILayout.Height(26)))
+            {
+                if (onTogglePreview != null) onTogglePreview();
+            }
+            if (GUILayout.Button("Dupla Online: " + (cfg.DuoOnline ? "ON" : "OFF") + " (F11)", cfg.DuoOnline ? pillGreenStyle : pillBtnStyle, GUILayout.Height(26)))
+            {
+                if (onToggleOnline != null) onToggleOnline();
+            }
+            GUILayout.EndHorizontal();
+            if (duo != null)
+            {
+                GUILayout.Space(4);
+                if (GUILayout.Button("Parceiro Fixado: " + duo.PinnedAllyName, duo.PinnedActorId > 0 ? pillActiveStyle : pillBtnStyle, GUILayout.Height(24)))
+                    duo.CyclePinnedAlly();
+            }
+            EndCard();
         }
-        if (GUILayout.Button("Dupla Online: " + (cfg.DuoOnline ? "ON" : "OFF") + " (F11)", cfg.DuoOnline ? pillGreenStyle : pillBtnStyle, GUILayout.Height(26)))
-        {
-            if (onToggleOnline != null) onToggleOnline();
-        }
-        GUILayout.EndHorizontal();
-        EndCard();
 
-        BeginCard("MARCAÇÃO RÁPIDA (PING)");
-        cfg.PingMuted = SwitchRow(cfg.PingMuted, "Silenciar Pulsos de Ping (DualSense)");
-        GUILayout.BeginHorizontal(GUILayout.Height(24));
-        ShadowLabel("Tecla Ping:", lblStyle, GUILayout.Width(96));
-        for (int i = 0; i < PingKeyChoices.Length; i++)
+        if (inputPage == 2)
         {
-            bool act = cfg.PingKey == PingKeyChoices[i];
-            if (GUILayout.Button(PingKeyChoices[i].ToString(), act ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22)))
-                cfg.PingKey = PingKeyChoices[i];
+            BeginCard("MARCAÇÃO RÁPIDA (PING)");
+            cfg.PingMuted = SwitchRow(cfg.PingMuted, "Silenciar Pulsos de Ping (DualSense)");
+            GUILayout.BeginHorizontal(GUILayout.Height(24));
+            LabelRow("Tecla Ping:", lblStyle, GUILayout.Width(96));
+            for (int i = 0; i < PingKeyChoices.Length; i++)
+            {
+                bool act = cfg.PingKey == PingKeyChoices[i];
+                if (GUILayout.Button(PingKeyChoices[i].ToString(), act ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22)))
+                    cfg.PingKey = PingKeyChoices[i];
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Space(4);
+            cfg.PingControllerButton = PillSegmented(cfg.PingControllerButton, PingBtnNames);
+            GUILayout.Space(4);
+            LabelRow("Confirmar marca do parceiro: " + cfg.PingConfirmKey + " ou D-Pad Baixo  |  Cancelar: Backspace", subTitleStyle, GUILayout.Height(18));
+            EndCard();
         }
-        GUILayout.EndHorizontal();
-        GUILayout.Space(4);
-        cfg.PingControllerButton = PillSegmented(cfg.PingControllerButton, PingBtnNames);
-        GUILayout.Space(4);
-        ShadowLabel("Confirmar marca do parceiro: " + cfg.PingConfirmKey + " ou D-Pad Baixo  |  Cancelar: Backspace", subTitleStyle, GUILayout.Height(18));
-        EndCard();
     }
 
-    // ---- Aba 5: Skins (Card de Preview em Destaque 88x88 + Grade/Lista Limpa) ----
+    // ---- Skins ----
+    static readonly string[] SkinSections = { "Acervo", "Armas", "Movimento", "Sorteio", "Ajustes" };
+    int skinSection;
+    bool showSkinDiagnostics;
 
     void DrawSkinsTab(LuzConfig cfg, SkinManager skins, PlayerCharacter localPlayer,
         VoidCallback onExportSkin, VoidCallback onTogglePhotoMode, VoidCallback onToggleFittingRoom,
@@ -938,7 +890,7 @@ internal sealed class LuzMenu
     {
         if (skins == null)
         {
-            ShadowLabel("Gerenciador de skins indisponível.", lblStyle, GUILayout.Height(24));
+            LabelRow("Gerenciador de skins indisponível.", lblStyle, GUILayout.Height(24));
             return;
         }
 
@@ -947,89 +899,83 @@ internal sealed class LuzMenu
             ? skins.GetSkinForCharacter(currentChar)
             : cfg.ActiveSkin;
 
+        string activeId = cfg.SkinEnabled && !string.IsNullOrEmpty(selectedId) ? selectedId : "";
+        SkinCatalogEntry heroEntry = skins.GetEntry(activeId);
+        string heroName = heroEntry != null ? heroEntry.DisplayName : "Original";
+        string actor = string.IsNullOrEmpty(currentChar) ? "Geral" : currentChar;
+
+        skinSection = Sections(skinSection, SkinSections);
+        switch (skinSection)
+        {
+            case 0:
+                DrawSkinCollection(cfg, skins, localPlayer, currentChar, selectedId, heroName, actor, onTogglePhotoMode, onToggleFittingRoom);
+                break;
+            case 1:
+                DrawSkinArmory(cfg, skins, themes, heroEntry, activeId, currentChar, heroName, actor);
+                break;
+            case 2:
+                DrawSkinMotion(cfg, themes, activeId);
+                break;
+            case 3:
+                DrawSkinRoll(cfg, randomizer, skinSync);
+                break;
+            case 4:
+                DrawSkinSettings(cfg, skins, themes, currentChar, heroEntry, onExportSkin);
+                break;
+        }
+    }
+
+    void DrawSkinCollection(LuzConfig cfg, SkinManager skins, PlayerCharacter localPlayer, string currentChar,
+        string selectedId, string heroName, string actor, VoidCallback onTogglePhotoMode, VoidCallback onToggleFittingRoom)
+    {
         List<SkinCatalogEntry> catalog = skins.GetFilteredCatalog(cfg.SkinFilter, localPlayer);
-        SkinCatalogEntry heroEntry = (cfg.SkinEnabled && !string.IsNullOrEmpty(selectedId)) ? skins.GetEntry(selectedId) : null;
+        GUILayout.BeginHorizontal(GUILayout.Height(30));
+        GUILayout.Label(actor, badgeStyle, GUILayout.Width(78), GUILayout.Height(26));
+        GUILayout.Space(6);
+        Rect nameRect = GUILayoutUtility.GetRect(1f, 26f, GUILayout.ExpandWidth(true));
+        GUI.Label(nameRect, heroName, heroTitleStyle);
+        if (GUILayout.Button("Provador 360°", pillBtnStyle, GUILayout.Width(108), GUILayout.Height(26)) && onToggleFittingRoom != null)
+            onToggleFittingRoom();
+        if (GUILayout.Button("Foto · " + cfg.PhotoModeKey, pillActiveStyle, GUILayout.Width(104), GUILayout.Height(26)) && onTogglePhotoMode != null)
+            onTogglePhotoMode();
+        GUILayout.EndHorizontal();
+        GUILayout.Space(5);
 
-        // 1) CARD DE PREVIEW EM DESTAQUE (88x88 px + Detalhes + Provador 360 & Modo Foto)
-        BeginCard("SKIN EM DESTAQUE");
-        GUILayout.BeginHorizontal(GUILayout.Height(92));
-
-        // Moldura 88x88 com preview centralizado
-        Rect previewBox = GUILayoutUtility.GetRect(88f, 88f, GUILayout.Width(88f), GUILayout.Height(88f));
-        if (Event.current.type == EventType.Repaint)
-        {
-            if (texPreviewFrame != null)
-                GUI.DrawTexture(previewBox, texPreviewFrame);
-
-            if (heroEntry != null && heroEntry.Thumbnail != null)
-            {
-                Rect imgRect = new Rect(previewBox.x + 4f, previewBox.y + 4f, previewBox.width - 8f, previewBox.height - 8f);
-                GUI.DrawTexture(imgRect, heroEntry.Thumbnail, ScaleMode.ScaleToFit, true);
-            }
-            else if (tabIcons != null && tabIcons.Length > 5 && tabIcons[5] != null)
-            {
-                Rect phRect = new Rect(previewBox.x + 28f, previewBox.y + 28f, 32f, 32f);
-                Color prev = GUI.color;
-                GUI.color = new Color(0.82f, 0.88f, 1.0f, 0.42f);
-                GUI.DrawTexture(phRect, tabIcons[5], ScaleMode.ScaleToFit, true);
-                GUI.color = prev;
-            }
-        }
-
-        GUILayout.Space(10);
-
-        // Coluna central: Nome, badges e compatibilidade
-        GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
-        string heroName = heroEntry != null ? heroEntry.DisplayName : "Visual Original do Jogo";
-        ShadowLabel(heroName, heroTitleStyle, GUILayout.Height(22));
-
+        int filter = Array.IndexOf(SkinFilterKeys, cfg.SkinFilter);
+        if (filter < 0) filter = 0;
         GUILayout.BeginHorizontal();
-        string kindBadge = heroEntry == null
-            ? "Padrão RWBY"
-            : (heroEntry.Kind == SkinKind.SkinnedModel ? "Modelo 3D Rigged" : (heroEntry.Kind == SkinKind.StaticModel ? "Modelo Estático" : "Textura"));
-        GUILayout.Label(kindBadge, badgeStyle, GUILayout.Height(19));
-        if (!string.IsNullOrEmpty(currentChar))
-        {
-            GUILayout.Space(4);
-            GUILayout.Label("Em uso: " + currentChar, badgeStyle, GUILayout.Height(19));
-        }
+        LabelRow("Filtrar por personagem", subTitleStyle, GUILayout.Height(24));
         GUILayout.FlexibleSpace();
+        if (GUILayout.Button("<", pillBtnStyle, GUILayout.Width(32), GUILayout.Height(24)))
+            filter = (filter + SkinFilterKeys.Length - 1) % SkinFilterKeys.Length;
+        if (GUILayout.Button(SkinFilterLabels[filter], pillBtnStyle, GUILayout.Width(96), GUILayout.Height(24)))
+            filter = 0;
+        if (GUILayout.Button(">", pillBtnStyle, GUILayout.Width(32), GUILayout.Height(24)))
+            filter = (filter + 1) % SkinFilterKeys.Length;
         GUILayout.EndHorizontal();
+        if (cfg.SkinFilter != SkinFilterKeys[filter])
+            cfg.SkinFilter = skins.FilterCharacter = SkinFilterKeys[filter];
+        GUILayout.Space(6);
 
-        GUILayout.Space(3);
-        string compatLine = heroEntry != null
-            ? (!string.IsNullOrEmpty(heroEntry.LastCompatNote) ? heroEntry.LastCompatNote : ("Alvo: " + heroEntry.TargetCharacter))
-            : "Selecione uma skin abaixo ou capture uma capa pelo Modo Foto.";
-        ShadowLabel(compatLine, subTitleStyle, GUILayout.Height(36));
-        GUILayout.EndVertical();
-
-        GUILayout.Space(8);
-
-        // Coluna direita: Acoes rapidas empilhadas (Provador 360 + Modo Foto + Atalho)
-        GUILayout.BeginVertical(GUILayout.Width(122));
-        if (GUILayout.Button("Provador 360°", pillActiveStyle, GUILayout.Width(120), GUILayout.Height(28)))
+        // Uma única reserva por linha mantém as duas colunas iguais com uma última peça avulsa.
+        for (int i = 0; i <= catalog.Count; i += 2)
         {
-            if (onToggleFittingRoom != null) onToggleFittingRoom();
+            Rect row = GUILayoutUtility.GetRect(1f, 74f, GUILayout.ExpandWidth(true), GUILayout.Height(74f));
+            float width = Mathf.Floor((row.width - 6f) * 0.5f);
+            DrawSkinGridTile(new Rect(row.x, row.y, width, row.height), i, catalog, cfg, skins, currentChar, selectedId);
+            if (i < catalog.Count)
+                DrawSkinGridTile(new Rect(row.x + width + 6f, row.y, width, row.height), i + 1, catalog, cfg, skins, currentChar, selectedId);
+            GUILayout.Space(4);
         }
-        GUILayout.Space(4);
-        if (GUILayout.Button("Modo Foto (" + cfg.PhotoModeKey + ")", pillGreenStyle, GUILayout.Width(120), GUILayout.Height(28)))
-        {
-            if (onTogglePhotoMode != null) onTogglePhotoMode();
-        }
-        GUILayout.Space(3);
-        if (GUILayout.Button("Atalho: " + cfg.PhotoModeKey, pillBtnStyle, GUILayout.Width(120), GUILayout.Height(20)))
-        {
-            int curKeyIdx = Array.IndexOf(PhotoKeyChoices, cfg.PhotoModeKey);
-            cfg.PhotoModeKey = PhotoKeyChoices[(curKeyIdx + 1) % PhotoKeyChoices.Length];
-        }
-        GUILayout.EndVertical();
+        if (catalog.Count == 0)
+            LabelRow("Nenhuma skin com este filtro. Clique no nome do filtro para ver todas.", subTitleStyle);
+    }
 
-        GUILayout.EndHorizontal();
-        EndCard();
-
-        // 2) OPCOES & GRADE DE SKINS
-        BeginCard("BIBLIOTECA DE SKINS (" + catalog.Count + ")");
-        bool enabled = SwitchRow(cfg.SkinEnabled, "Ativar Skin Customizada");
+    void DrawSkinSettings(LuzConfig cfg, SkinManager skins, SkinThemesManager themes, string currentChar,
+        SkinCatalogEntry heroEntry, VoidCallback onExportSkin)
+    {
+        BeginCard("SELEÇÃO");
+        bool enabled = SwitchRow(cfg.SkinEnabled, "Usar skins");
         if (enabled != cfg.SkinEnabled)
         {
             cfg.SkinEnabled = enabled;
@@ -1037,37 +983,7 @@ internal sealed class LuzMenu
             else skins.ForceReload();
         }
 
-        bool hideWep = SwitchRow(cfg.SkinHideWeapon, "Ocultar Arma Original");
-        if (hideWep != cfg.SkinHideWeapon)
-        {
-            cfg.SkinHideWeapon = hideWep;
-            skins.HideOriginalWeapon = hideWep;
-        }
-
-        GUILayout.BeginHorizontal(GUILayout.Height(24));
-        ShadowLabel("Arma da Skin Mod", lblStyle, GUILayout.Width(138));
-        bool hasVar = heroEntry != null && heroEntry.HasModWeaponVariant;
-        if (GUILayout.Button("Com Arma", !cfg.SkinHideModWeapon ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22)))
-        {
-            if (cfg.SkinHideModWeapon)
-            {
-                cfg.SkinHideModWeapon = false;
-                skins.HideModWeapon = false;
-                skins.ForceReload();
-            }
-        }
-        if (GUILayout.Button(hasVar ? "Sem Arma" : "Sem Arma (N/D)", cfg.SkinHideModWeapon ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22)))
-        {
-            if (!cfg.SkinHideModWeapon)
-            {
-                cfg.SkinHideModWeapon = true;
-                skins.HideModWeapon = true;
-                skins.ForceReload();
-            }
-        }
-        GUILayout.EndHorizontal();
-
-        bool perChar = SwitchRow(cfg.SkinPerCharacter, "Salvar Skin por Personagem" +
+        bool perChar = SwitchRow(cfg.SkinPerCharacter, "Lembrar escolha por personagem" +
             (string.IsNullOrEmpty(currentChar) ? "" : " (" + currentChar + ")"));
         if (perChar != cfg.SkinPerCharacter)
         {
@@ -1076,82 +992,84 @@ internal sealed class LuzMenu
             skins.ForceReload();
         }
 
-        cfg.SkinRandomPerMatch = SwitchRow(cfg.SkinRandomPerMatch, "Sorteio de Skin Compatível por Partida");
-
-        GUILayout.Space(4);
-        // Filtro por personagem em 2 linhas enxutas
         GUILayout.BeginHorizontal();
-        for (int i = 0; i < 5; i++)
+        LabelRow("Atalho do modo foto", lblStyle, GUILayout.Height(24));
+        GUILayout.FlexibleSpace();
+        if (GUILayout.Button(cfg.PhotoModeKey.ToString(), pillBtnStyle, GUILayout.Width(96), GUILayout.Height(24)))
         {
-            bool active = string.Equals(cfg.SkinFilter, SkinFilterKeys[i], StringComparison.OrdinalIgnoreCase);
-            if (GUILayout.Button(SkinFilterLabels[i], active ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22), GUILayout.ExpandWidth(true)))
-            {
-                cfg.SkinFilter = SkinFilterKeys[i];
-                skins.FilterCharacter = cfg.SkinFilter;
-            }
+            int curKeyIdx = Array.IndexOf(PhotoKeyChoices, cfg.PhotoModeKey);
+            cfg.PhotoModeKey = PhotoKeyChoices[(curKeyIdx + 1) % PhotoKeyChoices.Length];
         }
         GUILayout.EndHorizontal();
+        EndCard();
+
+        BeginCard("ARQUIVOS");
         GUILayout.BeginHorizontal();
-        for (int i = 5; i < SkinFilterKeys.Length; i++)
-        {
-            bool active = string.Equals(cfg.SkinFilter, SkinFilterKeys[i], StringComparison.OrdinalIgnoreCase);
-            if (GUILayout.Button(SkinFilterLabels[i], active ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22), GUILayout.ExpandWidth(true)))
-            {
-                cfg.SkinFilter = SkinFilterKeys[i];
-                skins.FilterCharacter = cfg.SkinFilter;
-            }
-        }
-        GUILayout.EndHorizontal();
-
-        GUILayout.Space(6);
-
-        // Grade de cards 2 colunas (Original + Skins filtradas)
-        int totalCards = 1 + catalog.Count;
-        for (int idx = 0; idx < totalCards; idx += 2)
-        {
-            GUILayout.BeginHorizontal();
-            DrawSkinGridTile(idx, catalog, cfg, skins, currentChar, selectedId);
-            GUILayout.Space(6);
-            if (idx + 1 < totalCards)
-                DrawSkinGridTile(idx + 1, catalog, cfg, skins, currentChar, selectedId);
-            else
-                GUILayout.FlexibleSpace();
-            GUILayout.EndHorizontal();
-            GUILayout.Space(4);
-        }
-
-        GUILayout.Space(4);
-        GUILayout.BeginHorizontal();
-        if (GUILayout.Button("Recarregar Lista", pillBtnStyle, GUILayout.Height(24)))
+        if (GUILayout.Button("Recarregar", pillBtnStyle, GUILayout.Height(24)))
         {
             SkinManager.ClearGlobalPrewarmCache();
             skins.RefreshList();
             skins.ForceReload();
             if (themes != null) themes.RefreshWeapons();
         }
-        if (GUILayout.Button("Exportar Template", pillBtnStyle, GUILayout.Height(24))) { if (onExportSkin != null) onExportSkin(); }
-        if (GUILayout.Button("Abrir Pasta Skins", pillBtnStyle, GUILayout.Height(24)))
+        if (GUILayout.Button("Exportar modelo", pillBtnStyle, GUILayout.Height(24))) { if (onExportSkin != null) onExportSkin(); }
+        if (GUILayout.Button("Abrir pasta", pillBtnStyle, GUILayout.Height(24)))
         {
             try { if (!string.IsNullOrEmpty(skins.SkinsDir)) System.Diagnostics.Process.Start("explorer.exe", skins.SkinsDir); }
             catch { }
         }
         GUILayout.EndHorizontal();
 
-        GUILayout.Space(4);
-        ShadowLabel("Status: " + skins.LastStatus, subTitleStyle, GUILayout.Height(18));
-        if (!string.IsNullOrEmpty(skins.LastMeshStats))
-            ShadowLabel("Malha: " + skins.LastMeshStats, subTitleStyle, GUILayout.Height(18));
-        if (!string.IsNullOrEmpty(skins.LastDiagnostics))
-            ShadowLabel("Diagnóstico: " + skins.LastDiagnostics, subTitleStyle, GUILayout.Height(20));
+        GUILayout.Space(6);
+        GUILayout.Label(skins.LastStatus ?? "", subTitleStyle);
+        if (GUILayout.Button(showSkinDiagnostics ? "Ocultar detalhes" : "Detalhes do modelo", pillBtnStyle, GUILayout.Height(24)))
+            showSkinDiagnostics = !showSkinDiagnostics;
+        if (showSkinDiagnostics)
+        {
+            if (heroEntry != null) GUILayout.Label(heroEntry.LastCompatNote ?? "", subTitleStyle);
+            GUILayout.Label(skins.LastMeshStats ?? "", subTitleStyle);
+            GUILayout.Label(skins.LastDiagnostics ?? "", subTitleStyle);
+        }
         EndCard();
+    }
 
-        // 2B) RANDOMIZER (RANDO / CHAOS - ATE 4 JOGADORES)
-        BeginCard("RANDOMIZER (RANDO / CHAOS)");
-        cfg.RandomizerEnabled = SwitchRow(cfg.RandomizerEnabled, "Ativar Randomizer Automático");
+    void DrawSkinRoll(LuzConfig cfg, SkinRandomizer randomizer, DuoSkinSync skinSync)
+    {
+        BeginCard("SORTEIO");
+        cfg.SkinRandomPerMatch = SwitchRow(cfg.SkinRandomPerMatch, "Escolher uma skin compatível ao iniciar a partida");
+        cfg.RandomizerEnabled = SwitchRow(cfg.RandomizerEnabled, "Trocar durante a partida");
         if (cfg.RandomizerEnabled)
         {
             GUILayout.Space(2);
             cfg.RandomizerMode = PillSegmented(cfg.RandomizerMode, RandomizerModeNames);
+            GUILayout.Space(4);
+            LabelRow("Tema", subTitleStyle, GUILayout.Height(18));
+            cfg.RandomizerThemeFilter = PillSegmented(cfg.RandomizerThemeFilter, SkinRandomizer.ThemeFilterLabels);
+            GUILayout.Space(4);
+            cfg.RandomizerUseChallengeSeed = SwitchRow(cfg.RandomizerUseChallengeSeed, "Usar código de desafio");
+            if (cfg.RandomizerUseChallengeSeed && randomizer != null)
+            {
+                string code = string.IsNullOrEmpty(randomizer.ChallengeCode) ? cfg.RandomizerChallengeCode : randomizer.ChallengeCode;
+                GUILayout.BeginHorizontal(GUILayout.Height(24));
+                LabelRow("Código: " + (string.IsNullOrEmpty(code) ? "---" : code), lblStyle, GUILayout.Width(175));
+                if (GUILayout.Button("Gerar", pillActiveStyle, GUILayout.Height(22)))
+                {
+                    cfg.RandomizerChallengeCode = randomizer.GenerateNewChallengeCode(cfg.RandomizerThemeFilter, cfg.RandomizerMode == 1);
+                }
+                if (GUILayout.Button("Copiar", pillBtnStyle, GUILayout.Height(22)))
+                {
+                    randomizer.CopyChallengeCodeToClipboard();
+                }
+                if (GUILayout.Button("Colar", pillBtnStyle, GUILayout.Height(22)))
+                {
+                    if (randomizer.PasteChallengeCodeFromClipboard())
+                    {
+                        cfg.RandomizerChallengeCode = randomizer.ChallengeCode;
+                        cfg.RandomizerThemeFilter = randomizer.ThemeFilter;
+                    }
+                }
+                GUILayout.EndHorizontal();
+            }
             GUILayout.Space(4);
             cfg.RandomizerMinSec = Slider("Intervalo Mín. (s)", cfg.RandomizerMinSec, 5f, 90f);
             if (cfg.RandomizerMaxSec < cfg.RandomizerMinSec + 5f)
@@ -1169,27 +1087,32 @@ internal sealed class LuzMenu
                 if (randomizer != null) randomizer.ForceRollNow();
             }
             if (skinSync != null)
-                ShadowLabel("Sync: " + skinSync.StatusNote, subTitleStyle, GUILayout.Height(24));
+                LabelRow("Sync: " + skinSync.StatusNote, subTitleStyle, GUILayout.Height(24));
             GUILayout.EndHorizontal();
             if (randomizer != null && randomizer.IsActive)
-                ShadowLabel("Pool: " + randomizer.PoolCount + " skins  |  Chaos ativos: " + randomizer.ActiveChaosCount, subTitleStyle, GUILayout.Height(18));
+                LabelRow("Pool: " + randomizer.PoolCount + " skins  |  Chaos ativos: " + randomizer.ActiveChaosCount, subTitleStyle, GUILayout.Height(18));
         }
         EndCard();
 
-        // 3) PROVADOR DE ANIMACOES, ARMEIRO & FESTIVAL DAS DUPLAS
+    }
+
+    void DrawSkinMotion(LuzConfig cfg, SkinThemesManager themes, string activeId)
+    {
         if (themes != null)
         {
-            string activeId = (cfg.SkinEnabled && !string.IsNullOrEmpty(selectedId)) ? selectedId : "";
             SkinAnimPreset preset = themes.GetPreset(activeId);
 
-            BeginCard("PROVADOR DE ANIMAÇÕES (" + preset.ThemeName + ")");
-            themes.ThemeMasterEnabled = SwitchRow(themes.ThemeMasterEnabled, "Ativar Tema de Movimento da Skin");
+            BeginCard("MOVIMENTO (" + preset.ThemeName + ")");
+            themes.ThemeMasterEnabled = SwitchRow(themes.ThemeMasterEnabled, "Usar movimento da skin");
+            cfg.AuraTransformEnabled = SwitchRow(cfg.AuraTransformEnabled, "Brilho conforme o escudo");
+            if (cfg.AuraTransformEnabled)
+                cfg.AuraTransformIntensity = Slider("Intensidade Brilho Aura", cfg.AuraTransformIntensity, 0f, 2.0f);
             if (themes.ThemeMasterEnabled && !string.IsNullOrEmpty(activeId))
             {
                 GUILayout.BeginHorizontal(GUILayout.Height(24));
                 if (GUILayout.Button("Tematizada", !themes.CompareOriginalMode ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22)))
                     themes.CompareOriginalMode = false;
-                if (GUILayout.Button("Original (Comparar)", themes.CompareOriginalMode ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22)))
+                if (GUILayout.Button("Original", themes.CompareOriginalMode ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22)))
                     themes.CompareOriginalMode = true;
                 GUILayout.EndHorizontal();
 
@@ -1197,11 +1120,14 @@ internal sealed class LuzMenu
                 preset.ArmSwing = Slider("Balanço Braços", preset.ArmSwing, 0f, 2.0f);
                 preset.TorsoTilt = Slider("Inclinação Tronco", preset.TorsoTilt, 0f, 2.0f);
                 preset.HeadBob = Slider("Ritmo Cabeça", preset.HeadBob, 0f, 2.0f);
+                preset.AuraTransformEnabled = SwitchRow(preset.AuraTransformEnabled, "Aura Reativa nesta Skin");
+                if (preset.AuraTransformEnabled)
+                    preset.AuraGlowStrength = Slider("Força Aura da Skin", preset.AuraGlowStrength, 0.1f, 1.5f);
                 if (!string.IsNullOrEmpty(preset.StyleNote))
-                    ShadowLabel(preset.StyleNote, subTitleStyle, GUILayout.Height(18));
+                    LabelRow(preset.StyleNote, subTitleStyle, GUILayout.Height(18));
 
                 GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Salvar só p/ " + activeId, pillActiveStyle, GUILayout.Height(24)))
+                if (GUILayout.Button("Salvar movimento", pillActiveStyle, GUILayout.Height(24)))
                     themes.SavePresets();
                 if (GUILayout.Button("Restaurar Padrão", pillBtnStyle, GUILayout.Height(24)))
                     themes.ResetPresetToDefault(activeId);
@@ -1214,40 +1140,7 @@ internal sealed class LuzMenu
             }
             EndCard();
 
-            BeginCard("ARMEIRO (ARMAS SEPARADAS POR SKIN)");
-            ArmoryWeaponBinding wb = themes.GetArmoryBinding(activeId);
-            var weps = themes.AvailableWeapons;
-            GUILayout.BeginHorizontal();
-            for (int w = 0; w < weps.Count; w++)
-            {
-                string wid = weps[w];
-                string wlbl = string.IsNullOrEmpty(wid) ? "Original" : wid.Replace("_", " ");
-                bool isSel = string.Equals(wb.WeaponId, wid, StringComparison.OrdinalIgnoreCase);
-                if (GUILayout.Button(wlbl, isSel ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22)))
-                {
-                    wb.WeaponId = wid;
-                    themes.SaveArmory();
-                }
-            }
-            GUILayout.EndHorizontal();
-            if (!string.IsNullOrEmpty(wb.WeaponId))
-            {
-                wb.Scale = Slider("Escala Arma", wb.Scale, 0.3f, 2.5f);
-                wb.LocalEuler.x = Slider("Rotação X", wb.LocalEuler.x, -180f, 180f);
-                wb.LocalEuler.y = Slider("Rotação Y", wb.LocalEuler.y, -180f, 180f);
-                wb.LocalEuler.z = Slider("Rotação Z", wb.LocalEuler.z, -180f, 180f);
-                GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Salvar Encaixe", pillActiveStyle, GUILayout.Height(24))) themes.SaveArmory();
-                if (GUILayout.Button("Voltar p/ Arma Original", pillBtnStyle, GUILayout.Height(24)))
-                {
-                    wb.WeaponId = "";
-                    themes.SaveArmory();
-                }
-                GUILayout.EndHorizontal();
-            }
-            EndCard();
-
-            BeginCard("FESTIVAL DAS DUPLAS (MIKU × TETO / RIVEN × TUNG)");
+            BeginCard("DUPLAS  /  Miku × Teto e Riven × Tung");
             themes.FestivalEnabled = SwitchRow(themes.FestivalEnabled, "Ativar Efeitos de Equipe");
             if (themes.FestivalEnabled)
             {
@@ -1259,21 +1152,96 @@ internal sealed class LuzMenu
 
         // 4) RASTRO DE ESQUIVA (AURA)
         BeginCard("RASTRO DE ESQUIVA (AURA)");
-        cfg.DodgeTrailEnabled = SwitchRow(cfg.DodgeTrailEnabled, "Ativar Rastro na Esquiva");
+        cfg.DodgeTrailEnabled = SwitchRow(cfg.DodgeTrailEnabled, "Fitas de aura na esquiva");
         if (cfg.DodgeTrailEnabled)
         {
-            GUILayout.BeginHorizontal(GUILayout.Height(24));
-            ShadowLabel("Silhuetas", lblStyle, GUILayout.Width(100));
-            if (GUILayout.Button("2 Silhuetas", cfg.DodgeTrailGhosts == 2 ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22))) cfg.DodgeTrailGhosts = 2;
-            if (GUILayout.Button("3 Silhuetas", cfg.DodgeTrailGhosts == 3 ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22))) cfg.DodgeTrailGhosts = 3;
-            GUILayout.EndHorizontal();
             cfg.DodgeTrailIntensity = Slider("Intensidade", cfg.DodgeTrailIntensity, 0.1f, 1.0f);
             cfg.DodgeTrailDuration = Slider("Duração (s)", cfg.DodgeTrailDuration, 0.15f, 0.80f);
         }
         EndCard();
     }
 
-    void DrawSkinGridTile(int tileIndex, List<SkinCatalogEntry> catalog, LuzConfig cfg, SkinManager skins, string currentChar, string selectedId)
+    void DrawSkinArmory(LuzConfig cfg, SkinManager skins, SkinThemesManager themes, SkinCatalogEntry heroEntry,
+        string activeId, string currentChar, string heroName, string actor)
+    {
+        if (heroEntry == null)
+        {
+            LabelRow("Escolha uma skin no acervo para ajustar a arma.",lblStyle);
+            return;
+        }
+        if (themes != null)
+        {
+            BeginCard(actor + "  /  " + heroName);
+            ArmoryWeaponBinding wb = themes.GetArmoryBinding(activeId,currentChar);
+            var weps = themes.AvailableWeapons;
+            for (int w = 0; w < weps.Count; w++)
+            {
+                if (w % 2 == 0) GUILayout.BeginHorizontal();
+                string wid = weps[w];
+                string wlbl = string.IsNullOrEmpty(wid) ? "Original" : wid.Replace("_", " ");
+                bool isSel = string.Equals(wb.WeaponId, wid, StringComparison.OrdinalIgnoreCase);
+                if (GUILayout.Button(wlbl, isSel ? pillActiveStyle : pillBtnStyle, GUILayout.Height(22)))
+                {
+                    wb.WeaponId = wid;
+                    if (wid=="") cfg.SkinHideWeapon=skins.HideOriginalWeapon=false;
+                    themes.SaveArmory();
+                }
+                if (w % 2 == 1 || w == weps.Count - 1) GUILayout.EndHorizontal();
+            }
+            if (!string.IsNullOrEmpty(wb.WeaponId))
+            {
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button(wb.AttachBone=="R Hand"?"Mão direita":"Mão esquerda",pillBtnStyle,GUILayout.Height(24)))
+                {
+                    wb.AttachBone=wb.AttachBone=="R Hand"?"L Hand":"R Hand";
+                    wb.LocalPos.x=-wb.LocalPos.x;
+                }
+                if (GUILayout.Button(wb.Grip=="Single"?"Uma mão":wb.Grip=="Two"?"Duas mãos":"Dinâmica",pillBtnStyle,GUILayout.Height(24)))
+                    wb.Grip=wb.Grip=="Single"?"Two":wb.Grip=="Two"?"Dynamic":"Single";
+                GUILayout.EndHorizontal();
+                wb.LocalPos.x=Slider("Posição X",wb.LocalPos.x,-.5f,.5f,"F3");
+                wb.LocalPos.y=Slider("Posição Y",wb.LocalPos.y,-.5f,.5f,"F3");
+                wb.LocalPos.z=Slider("Posição Z",wb.LocalPos.z,-.5f,.5f,"F3");
+                wb.Scale = Slider("Escala Arma", wb.Scale, 0.3f, 2.5f);
+                wb.LocalEuler.x = Slider("Rotação X", wb.LocalEuler.x, -180f, 180f);
+                wb.LocalEuler.y = Slider("Rotação Y", wb.LocalEuler.y, -180f, 180f);
+                wb.LocalEuler.z = Slider("Rotação Z", wb.LocalEuler.z, -180f, 180f);
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Salvar encaixe", pillActiveStyle, GUILayout.Height(24))) themes.SaveArmory();
+                if (GUILayout.Button("Restaurar original", pillBtnStyle, GUILayout.Height(24)))
+                {
+                    wb.WeaponId = "";
+                    cfg.SkinHideWeapon=skins.HideOriginalWeapon=false;
+                    themes.SaveArmory();
+                }
+                GUILayout.EndHorizontal();
+            }
+            EndCard();
+
+        }
+
+        BeginCard("VISIBILIDADE");
+        bool hideWep = SwitchRow(cfg.SkinHideWeapon, "Ocultar arma do jogo");
+        if (hideWep != cfg.SkinHideWeapon)
+        {
+            cfg.SkinHideWeapon = hideWep;
+            skins.HideOriginalWeapon = hideWep;
+        }
+
+        if (heroEntry != null && heroEntry.HasModWeaponVariant)
+        {
+            bool hideMod = SwitchRow(cfg.SkinHideModWeapon, "Ocultar arma incluída na skin");
+            if (hideMod != cfg.SkinHideModWeapon)
+            {
+                cfg.SkinHideModWeapon = skins.HideModWeapon = hideMod;
+                skins.ForceReload();
+            }
+        }
+        GUILayout.Label(skins.MotionStatus ?? "", subTitleStyle);
+        EndCard();
+    }
+
+    void DrawSkinGridTile(Rect tile, int tileIndex, List<SkinCatalogEntry> catalog, LuzConfig cfg, SkinManager skins, string currentChar, string selectedId)
     {
         bool isOriginalTile = (tileIndex == 0);
         SkinCatalogEntry entry = isOriginalTile ? null : catalog[tileIndex - 1];
@@ -1281,64 +1249,32 @@ internal sealed class LuzMenu
             ? (!cfg.SkinEnabled || string.IsNullOrEmpty(selectedId))
             : (cfg.SkinEnabled && string.Equals(selectedId, entry.Id, StringComparison.OrdinalIgnoreCase));
 
-        Rect tile = GUILayoutUtility.GetRect(220f, 52f, GUILayout.ExpandWidth(true), GUILayout.Height(52f));
         Event ev = Event.current;
         bool hover = tile.Contains(ev.mousePosition);
-        int aIdx = Mathf.Clamp(cfg.MenuAccent, 0, AccentBarColors.Length - 1);
-        Color accentCol = AccentBarColors[aIdx];
-
         if (ev.type == EventType.Repaint)
         {
-            if (selected && texNavActive != null)
-                GUI.DrawTexture(tile, texNavActive);
-            else if (hover && texNavHover != null)
-                GUI.DrawTexture(tile, texNavHover);
-            else if (texPill != null)
-                GUI.DrawTexture(tile, texPill);
+            Color prev = GUI.color;
+            Color accent = AccentBarColors[appliedAccent];
+            GUI.Box(tile,GUIContent.none,selected || hover ? frostStyle : railStyle);
+            Color aura = entry != null && entry.HasAuraColor ? entry.AuraColor : accent;
+            Paint(new Rect(tile.x+4,tile.y+19,selected ? 4 : 2,36),selected ? accent : aura);
+            GUI.color = prev;
+            if (entry != null && entry.Thumbnail != null)
+                GUI.DrawTexture(new Rect(tile.x + 8f, tile.y + 6f, 62f, 62f), entry.Thumbnail, ScaleMode.ScaleAndCrop, true);
+            else if (tabIcons != null && tabIcons.Length > 0 && tabIcons[0] != null)
+                GUI.DrawTexture(new Rect(tile.x + 27f, tile.y + 26f, 22f, 22f), tabIcons[0]);
 
-            if (selected && texAccentBar != null)
-            {
-                Color prev = GUI.color;
-                GUI.color = accentCol;
-                GUI.DrawTexture(new Rect(tile.x + 2f, tile.y + 8f, 3.5f, tile.height - 16f), texAccentBar);
-                GUI.color = prev;
-            }
-
-            // Miniatura 40x40
-            Rect thumbBox = new Rect(tile.x + 8f, tile.y + 6f, 40f, 40f);
-            if (texPreviewFrame != null)
-                GUI.DrawTexture(thumbBox, texPreviewFrame);
-
-            if (!isOriginalTile && entry.Thumbnail != null)
-            {
-                GUI.DrawTexture(new Rect(thumbBox.x + 2f, thumbBox.y + 2f, 36f, 36f), entry.Thumbnail, ScaleMode.ScaleToFit, true);
-            }
-            else if (tabIcons != null && tabIcons.Length > 5 && tabIcons[5] != null)
-            {
-                Color prev = GUI.color;
-                GUI.color = isOriginalTile ? new Color(0.85f, 0.92f, 1.0f, 0.72f) : new Color(0.85f, 0.92f, 1.0f, 0.40f);
-                GUI.DrawTexture(new Rect(thumbBox.x + 11f, thumbBox.y + 11f, 18f, 18f), tabIcons[5], ScaleMode.ScaleToFit, true);
-                GUI.color = prev;
-            }
-
-            string title = isOriginalTile ? "Original do Jogo" : entry.DisplayName;
-            string meta = isOriginalTile
-                ? "Visual padrão RWBY"
-                : GetShortCompatLabel(entry);
-
-            Rect titleRect = new Rect(tile.x + 54f, tile.y + 7f, tile.width - 60f, 20f);
-            Rect metaRect = new Rect(tile.x + 54f, tile.y + 26f, tile.width - 60f, 18f);
-
-            navLabelStyle.fontStyle = selected ? FontStyle.Bold : FontStyle.Normal;
-            navLabelStyle.normal.textColor = new Color(0f, 0f, 0f, 0.52f);
-            GUI.Label(new Rect(titleRect.x + 1f, titleRect.y + 1f, titleRect.width, titleRect.height), title, navLabelStyle);
-            navLabelStyle.normal.textColor = Color.white;
-            GUI.Label(titleRect, title, navLabelStyle);
-
+            string title = isOriginalTile ? "Original" : entry.DisplayName;
+            string meta = isOriginalTile ? "Visual do jogo" : GetShortCompatLabel(entry);
+            Rect titleRect = new Rect(tile.x + 78f, tile.y + 14f, tile.width - 81f, 22f);
+            Rect metaRect = new Rect(titleRect.x, tile.y + 37f, titleRect.width, 20f);
+            GUIStyle face=selected ? sectionStyle : lblStyle;
+            if (face.CalcSize(new GUIContent(title)).x > titleRect.width)
+                title = title.Replace("Tung Tung Tung Sahur Angelical","Tung Sahur Angelical");
+            GUI.Label(titleRect, title, face);
             Color prevSub = subTitleStyle.normal.textColor;
-            subTitleStyle.normal.textColor = (!isOriginalTile && entry.LastCompat == SkinCompatStatus.Incompatible)
-                ? new Color(1.0f, 0.48f, 0.48f, 0.95f)
-                : new Color(0.82f, 0.90f, 1.0f, 0.76f);
+            if (entry != null && entry.LastCompat == SkinCompatStatus.Incompatible)
+                subTitleStyle.normal.textColor = new Color(1f, 0.56f, 0.55f, 1f);
             GUI.Label(metaRect, meta, subTitleStyle);
             subTitleStyle.normal.textColor = prevSub;
         }
@@ -1384,7 +1320,7 @@ internal sealed class LuzMenu
         switch (entry.LastCompat)
         {
             case SkinCompatStatus.Compatible: return kind + " • Compatível";
-            case SkinCompatStatus.CrossCharacterCompatible: return kind + " • Retarget (" + entry.TargetCharacter + ")";
+            case SkinCompatStatus.CrossCharacterCompatible: return kind + " · Adaptada (" + entry.TargetCharacter + ")";
             case SkinCompatStatus.StaticMode: return "Estático • Rígido";
             case SkinCompatStatus.Incompatible: return kind + " • Incompatível";
             default: return kind + " • " + entry.TargetCharacter;
@@ -1395,14 +1331,14 @@ internal sealed class LuzMenu
 
     void DrawConfigTab(LuzConfig cfg, string configPath, SkinManager skins)
     {
-        BeginCard("LIQUID GLASS DO MENU (A/B AO VIVO)");
+        BeginCard("VIDRO DO PAINEL");
         cfg.GlassStyle = PillSegmented(cfg.GlassStyle, GlassStyleNames);
         GUILayout.Space(4);
         cfg.GlassRefraction = Slider("Intensidade da Lente", cfg.GlassRefraction, 0.2f, 2.0f);
         EndCard();
 
-        BeginCard("APARÊNCIA DO MENU (LAYOUT, FONTE & COR)");
-        ShadowLabel("Layout da Janela:", subTitleStyle, GUILayout.Height(18));
+        BeginCard("APARÊNCIA");
+        LabelRow("Layout da Janela:", subTitleStyle, GUILayout.Height(18));
         int nextLayout = PillSegmented(cfg.MenuLayout, LayoutNames);
         if (nextLayout != cfg.MenuLayout)
         {
@@ -1411,15 +1347,15 @@ internal sealed class LuzMenu
         }
 
         GUILayout.Space(5);
-        ShadowLabel("Família de Fonte:", subTitleStyle, GUILayout.Height(18));
+        LabelRow("Família de Fonte:", subTitleStyle, GUILayout.Height(18));
         cfg.MenuFont = PillSegmented(cfg.MenuFont, FontNames);
 
         GUILayout.Space(5);
-        ShadowLabel("Tamanho da Fonte:", subTitleStyle, GUILayout.Height(18));
+        LabelRow("Tamanho da Fonte:", subTitleStyle, GUILayout.Height(18));
         cfg.MenuFontSize = PillSegmented(cfg.MenuFontSize, FontSizeNames);
 
         GUILayout.Space(5);
-        ShadowLabel("Cor de Destaque:", subTitleStyle, GUILayout.Height(18));
+        LabelRow(hero>0 ? "Tema automático · "+AccentNames[hero]+"   /   Cor fora da equipe RWBY" : "Cor padrão · Tema automático em partida com RWBY", subTitleStyle, GUILayout.Height(18));
         GUILayout.BeginHorizontal();
         for (int i = 0; i < 4; i++)
         {
@@ -1438,8 +1374,18 @@ internal sealed class LuzMenu
         GUILayout.EndHorizontal();
         EndCard();
 
-        BeginCard("PERFIS GRÁFICOS & COMBOS VISUAIS");
-        ShadowLabel("Perfis Principais:", subTitleStyle, GUILayout.Height(18));
+        bool confirm = Time.realtimeSinceStartup < resetUntil;
+        if (GUILayout.Button(confirm ? "Confirmar restauração de todos os ajustes" : "Restaurar padrões do mod",pillBtnStyle,GUILayout.Height(30)))
+        {
+            if (confirm) { cfg.ResetDefaults(); resetUntil=0; }
+            else resetUntil = Time.realtimeSinceStartup+4;
+        }
+    }
+
+    void DrawProfiles(LuzConfig cfg,string configPath,SkinManager skins)
+    {
+        BeginCard("PERFIS GRÁFICOS");
+        LabelRow("Perfis Principais:", subTitleStyle, GUILayout.Height(18));
         GUILayout.BeginHorizontal();
         for (int i = 0; i < ProfileLabels.Length; i++)
         {
@@ -1468,7 +1414,7 @@ internal sealed class LuzMenu
         DrawDivider();
         GUILayout.Space(6);
 
-        ShadowLabel("Combos Rápidos (Gráfico + Skin + HUD em 1 clique):", subTitleStyle, GUILayout.Height(18));
+        LabelRow("Combos Rápidos (Gráfico + Skin + HUD em 1 clique):", subTitleStyle, GUILayout.Height(18));
         GUILayout.BeginHorizontal();
         for (int i = 0; i < ComboLabels.Length; i++)
         {
@@ -1509,7 +1455,7 @@ internal sealed class LuzMenu
     void BeginCard(string title)
     {
         GUILayout.BeginVertical(cardStyle);
-        ShadowLabel(title, sectionStyle, GUILayout.Height(18));
+        LabelRow(title, sectionStyle, GUILayout.Height(18));
         GUILayout.Space(5);
     }
 
@@ -1524,10 +1470,6 @@ internal sealed class LuzMenu
         Rect lblRect = new Rect(row.x, row.y, row.width - 48f, row.height);
         Rect swRect = new Rect(row.xMax - 38f, row.y + 3f, 38f, 20f);
 
-        Color prev = lblStyle.normal.textColor;
-        lblStyle.normal.textColor = new Color(0f, 0f, 0f, 0.50f);
-        GUI.Label(new Rect(lblRect.x + 1f, lblRect.y + 1f, lblRect.width, lblRect.height), label, lblStyle);
-        lblStyle.normal.textColor = prev;
         GUI.Label(lblRect, label, lblStyle);
 
         GUI.DrawTexture(swRect, value ? texSwitchOn : texSwitchOff);
@@ -1555,13 +1497,51 @@ internal sealed class LuzMenu
         return selected;
     }
 
+    float GlassSlider(float value,float min,float max,string label=null,string fmt=null)
+    {
+        Rect row = GUILayoutUtility.GetRect(40,label == null ? 24 : 30,GUILayout.ExpandWidth(true));
+        Rect r = row;
+        if (label != null)
+        {
+            GUI.Label(new Rect(row.x,row.y-1,212,row.height),label,lblStyle);
+            r.xMin += 212;
+            r.xMax -= 56;
+        }
+        int id = GUIUtility.GetControlID(48192,FocusType.Passive,r);
+        Event e = Event.current;
+        float left = r.x+12, right = r.xMax-12, cy = Mathf.Round(r.center.y);
+        bool hover = r.Contains(e.mousePosition);
+        EventType type = e.GetTypeForControl(id);
+        if (GUI.enabled && type == EventType.MouseDown && hover && e.button == 0)
+            GUIUtility.hotControl = id;
+        if (GUIUtility.hotControl == id && (type == EventType.MouseDown || type == EventType.MouseDrag || type == EventType.MouseUp))
+        {
+            float next = Mathf.Lerp(min,max,Mathf.InverseLerp(left,right,e.mousePosition.x));
+            if (next != value) GUI.changed = true;
+            value = next;
+            if (type == EventType.MouseUp) GUIUtility.hotControl = 0;
+            e.Use();
+        }
+        if (type == EventType.Repaint)
+        {
+            if (label != null) GUI.Label(new Rect(row.xMax-56,row.y-1,56,row.height),value.ToString(fmt),valStyle);
+            float x = Mathf.Round(Mathf.Lerp(left,right,Mathf.InverseLerp(min,max,value)));
+            GUI.Box(new Rect(left-3,cy-3,right-left+6,6),GUIContent.none,trackStyle);
+            Color prev = GUI.color;
+            GUI.color = appliedAccent == 0 ? Squad[1] : AccentBarColors[appliedAccent];
+            GUI.Box(new Rect(left-3,cy-3,x-left+6,6),GUIContent.none,thumbStyle);
+            GUI.color = new Color(.04f,.08f,.14f,.78f);
+            GUI.DrawTexture(new Rect(x-10,cy-10,20,20),texThumb);
+            GUI.color = prev;
+            float radius = hover || GUIUtility.hotControl == id ? 9 : 8;
+            GUI.DrawTexture(new Rect(x-radius,cy-radius,2*radius,2*radius),texThumb);
+        }
+        return value;
+    }
+
     float Slider(string label, float value, float min, float max, string fmt = "F2")
     {
-        GUILayout.BeginHorizontal(GUILayout.Height(26));
-        ShadowLabel(label, lblStyle, GUILayout.Width(178), GUILayout.Height(24));
-        float next = GUILayout.HorizontalSlider(value, min, max, trackStyle, thumbStyle, GUILayout.ExpandWidth(true));
-        ShadowLabel(next.ToString(fmt), valStyle, GUILayout.Width(50), GUILayout.Height(24));
-        GUILayout.EndHorizontal();
+        float next = GlassSlider(value,min,max,label,fmt);
         return next;
     }
 
@@ -1571,21 +1551,16 @@ internal sealed class LuzMenu
         GUI.DrawTexture(r, texDivider);
     }
 
-    void ShadowLabel(string text, GUIStyle style, params GUILayoutOption[] options)
+    void LabelRow(string text, GUIStyle style, params GUILayoutOption[] options)
     {
-        Rect r = GUILayoutUtility.GetRect(new GUIContent(text), style, options);
-        Color prev = style.normal.textColor;
-        style.normal.textColor = new Color(0f, 0f, 0f, 0.52f);
-        GUI.Label(new Rect(r.x + 1f, r.y + 1f, r.width, r.height), text, style);
-        style.normal.textColor = prev;
-        GUI.Label(r, text, style);
+        GUILayout.Label(text, style, options);
     }
 
     static Texture2D MakeSolid(Color col)
     {
         var t = new Texture2D(1, 1, TextureFormat.ARGB32, false);
         t.SetPixel(0, 0, col);
-        t.Apply();
+        t.Apply(false,true);
         t.hideFlags = HideFlags.HideAndDontSave;
         return t;
     }
@@ -1611,11 +1586,17 @@ internal sealed class LuzMenu
                 float alpha = Mathf.Clamp01(0.5f - dist);
                 float edge = Mathf.Clamp01(1f - Mathf.Abs(dist + borderWidth * 0.5f) / Mathf.Max(0.75f, borderWidth));
                 Color c = Color.Lerp(fill, border, edge * 0.85f);
+                if (w == 64 && radius == 22f)
+                {
+                    float sky = Mathf.Clamp01(py / hy);
+                    float rim = Mathf.Exp(-Mathf.Abs(dist)*.32f);
+                    c = Color.Lerp(c,new Color(.73f,.88f,1,.72f),.22f*sky*sky + rim*(.18f+.38f*sky));
+                }
                 c.a *= alpha;
                 t.SetPixel(x, y, c);
             }
         }
-        t.Apply();
+        t.Apply(false,true);
         t.hideFlags = HideFlags.HideAndDontSave;
         return t;
     }
@@ -1640,7 +1621,7 @@ internal sealed class LuzMenu
                 t.SetPixel(x, y, c);
             }
         }
-        t.Apply();
+        t.Apply(false,true);
         t.hideFlags = HideFlags.HideAndDontSave;
         return t;
     }
@@ -1667,7 +1648,7 @@ internal sealed class LuzMenu
                 t.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
             }
         }
-        t.Apply();
+        t.Apply(false,true);
         t.hideFlags = HideFlags.HideAndDontSave;
         return t;
     }
@@ -1750,3 +1731,5 @@ internal sealed class LuzMenu
         }
     }
 }
+
+

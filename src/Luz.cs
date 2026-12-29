@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.EventSystems;
 
 public static class LuzDaDuplaPlugin
 {
@@ -27,7 +26,7 @@ public static class LuzDaDuplaPlugin
 
 public sealed class LuzDaDupla : MonoBehaviour
 {
-    public const string BuildId = "v1.0.0";
+    public const string BuildId = "v1.3.3";
 
     readonly LuzConfig cfg = new LuzConfig();
     readonly LuzMenu menu = new LuzMenu();
@@ -44,6 +43,7 @@ public sealed class LuzDaDupla : MonoBehaviour
     readonly SkinThemesManager themes = new SkinThemesManager();
     readonly PhotoReplayManager photo = new PhotoReplayManager();
     int lastRandomSkinPlayerId;
+    int appliedVSync = -1;
 
     bool preview;
     float next, nextIconScan, noticeUntil;
@@ -58,7 +58,7 @@ public sealed class LuzDaDupla : MonoBehaviour
     string configPath;
     string mode;
     bool measuring;
-    EventSystem lockedEventSystem;
+    readonly FarewellInputLock overlayInput = new FarewellInputLock();
 
     void Awake()
     {
@@ -74,7 +74,14 @@ public sealed class LuzDaDupla : MonoBehaviour
         }
         randomizer.Initialize(directory);
         randomizer.OnRollNotice = msg => Notify(msg);
+        randomizer.ThemeFilter = cfg.RandomizerThemeFilter;
+        randomizer.UseChallengeSeed = cfg.RandomizerUseChallengeSeed;
+        if (!string.IsNullOrEmpty(cfg.RandomizerChallengeCode))
+            randomizer.SetChallengeSeedOrCode(cfg.RandomizerChallengeCode, false);
         themes.Initialize(directory);
+        themes.SyncWithCatalog(skins);
+        themes.AuraTransformMasterEnabled = cfg.AuraTransformEnabled;
+        themes.AuraTransformIntensity = cfg.AuraTransformIntensity;
         skins.LoadPerCharacterBindings(cfg.SkinBindings);
         skins.HideOriginalWeapon = cfg.SkinHideWeapon;
         skins.HideModWeapon = cfg.SkinHideModWeapon;
@@ -143,7 +150,6 @@ public sealed class LuzDaDupla : MonoBehaviour
         photo.DodgeTrailEnabled = cfg.DodgeTrailEnabled;
         photo.DodgeTrailIntensity = cfg.DodgeTrailIntensity;
         photo.DodgeTrailDuration = cfg.DodgeTrailDuration;
-        photo.DodgeTrailMaxGhosts = cfg.DodgeTrailGhosts;
     }
 
     void Update()
@@ -153,14 +159,11 @@ public sealed class LuzDaDupla : MonoBehaviour
         if (cfg.VisualEnabled) visual.TickSun(cfg);
 
         if (Input.GetKeyDown(KeyCode.Insert) && !photo.IsPhotoModeActive)
-        {
             menu.Open = !menu.Open;
-            SyncMenuInputLock();
-        }
-        if (menu.Open)
-            SyncMenuInputLock();
 
         photo.HandleInput(local, cameraInGame, skins, menu.Open);
+        SyncMenuInputLock();
+        ping.MenuOrPhotoOpen = menu.Open || photo.IsPhotoModeActive;
         ping.UpdateInput(cameraInGame, local, cfg.PingKey, cfg.PingConfirmKey, cfg.PingControllerButton);
 
         if (photo.IsPhotoModeActive) return;
@@ -264,8 +267,13 @@ public sealed class LuzDaDupla : MonoBehaviour
 
     void LateUpdate()
     {
-        QualitySettings.vSyncCount = cfg.DisableVSync ? 0 : 1;
-        Application.targetFrameRate = cfg.DisableVSync ? -1 : 60;
+        int wantVSync = cfg.DisableVSync ? 0 : 1;
+        if (wantVSync != appliedVSync)
+        {
+            appliedVSync = wantVSync;
+            QualitySettings.vSyncCount = wantVSync;
+            Application.targetFrameRate = cfg.DisableVSync ? -1 : 60;
+        }
 
         SyncDuoConfig();
 
@@ -306,10 +314,14 @@ public sealed class LuzDaDupla : MonoBehaviour
                     }
                 }
                 skins.Apply(local, cfg);
-                duo.Update(local, players);
+                duo.Update(local, players, skins, skinSync);
                 ping.SyncPartner(local, players);
                 skinSync.SetSharing(cfg.DuoOnline && cfg.DuoShareSkin);
                 skinSync.Update(local, players, cfg, skins);
+                randomizer.ThemeFilter = cfg.RandomizerThemeFilter;
+                randomizer.UseChallengeSeed = cfg.RandomizerUseChallengeSeed;
+                if (cfg.RandomizerUseChallengeSeed && !string.IsNullOrEmpty(randomizer.ChallengeCode))
+                    cfg.RandomizerChallengeCode = randomizer.ChallengeCode;
                 randomizer.Update(local, players, cfg, skins, skinSync, photo.IsPhotoModeActive);
 
                 var remotes = skinSync.ActiveRemotes;
@@ -328,7 +340,7 @@ public sealed class LuzDaDupla : MonoBehaviour
                         remoteSkins[i].CrossfadeDuration = cfg.RandomizerFadeSec;
                         remoteSkins[i].Apply(r.Player, rCfg);
                     }
-                    else
+                    else if (remoteSkins[i].IsApplied || remoteSkins[i].IsCrossfading)
                     {
                         remoteSkins[i].Restore();
                     }
@@ -346,15 +358,35 @@ public sealed class LuzDaDupla : MonoBehaviour
             }
         }
         if (cfg.Ps5Icons) icons.Refresh();
-        themes.Tick(cfg.SkinEnabled ? skins.AppliedSkin : "", false, false);
+        themes.AuraTransformMasterEnabled = cfg.AuraTransformEnabled;
+        themes.AuraTransformIntensity = cfg.AuraTransformIntensity;
+        themes.Tick(cfg.SkinEnabled ? skins.AppliedSkin : "", local, false, false);
         skins.Tick();
         for (int i = 0; i < remoteSkins.Length; i++) remoteSkins[i].Tick();
         randomizer.TickChaosManagers();
         photo.LateTick(local, cameraInGame, skins);
+        SyncMenuInputLock();
         visual.SetPhotoFilter(photo.IsPhotoModeActive ? photo.ActivePhotoFilter : 0, photo.ActiveAuraColor);
     }
 
     void OnGUI()
+    {
+        bool modal = menu.Open || photo.IsPhotoModeActive;
+        if (modal) GUI.depth = -1000;
+        try { DrawOverlay(); }
+        finally
+        {
+            if (modal)
+            {
+                Event e = Event.current;
+                if (e != null && (e.isMouse || e.type == EventType.ScrollWheel))
+                    e.Use();
+                if (!menu.Open && !photo.IsPhotoModeActive) overlayInput.Release();
+            }
+        }
+    }
+
+    void DrawOverlay()
     {
         if (menu.Open)
         {
@@ -389,7 +421,6 @@ public sealed class LuzDaDupla : MonoBehaviour
                     if (local && cameraInGame)
                     {
                         menu.Open = false;
-                        SyncMenuInputLock();
                         photo.TogglePhotoMode(local, cameraInGame, skins);
                     }
                     else
@@ -402,7 +433,6 @@ public sealed class LuzDaDupla : MonoBehaviour
                     if (local && cameraInGame)
                     {
                         menu.Open = false;
-                        SyncMenuInputLock();
                         photo.ToggleFittingRoom(local, cameraInGame, skins);
                     }
                     else
@@ -412,8 +442,10 @@ public sealed class LuzDaDupla : MonoBehaviour
                 },
                 randomizer,
                 skinSync,
-                themes);
+                themes,
+                duo);
         }
+        if (Event.current.type == EventType.Repaint) menu.SyncMirror(visual.HasActiveGlass);
         visual.SetMenuGlass(menu.Open, menu.WinRect, cfg.GlassStyle, cfg.GlassRefraction);
 
         photo.DrawGUI(skins);
@@ -442,22 +474,8 @@ public sealed class LuzDaDupla : MonoBehaviour
 
     void SyncMenuInputLock()
     {
-        if (menu.Open)
-        {
-            Cursor.visible = true;
-            Cursor.lockState = CursorLockMode.None;
-            EventSystem es = EventSystem.current;
-            if (es && es.enabled)
-            {
-                lockedEventSystem = es;
-                es.enabled = false;
-            }
-        }
-        else if (lockedEventSystem)
-        {
-            lockedEventSystem.enabled = true;
-            lockedEventSystem = null;
-        }
+        if (menu.Open || photo.IsPhotoModeActive) overlayInput.Acquire(menu.Open);
+        else overlayInput.Release();
     }
 
     void RestoreAllRemoteSkins()
@@ -468,11 +486,9 @@ public sealed class LuzDaDupla : MonoBehaviour
 
     void OnDisable()
     {
-        if (lockedEventSystem)
-        {
-            lockedEventSystem.enabled = true;
-            lockedEventSystem = null;
-        }
+        overlayInput.Release();
+        menu.ReleaseMirror();
+        menu.ReleaseLogos();
         visual.Restore();
         photo.Dispose();
         randomizer.Dispose();
@@ -489,3 +505,5 @@ public sealed class LuzDaDupla : MonoBehaviour
         Debug.Log("[Luz] parado");
     }
 }
+
+

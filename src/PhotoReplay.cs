@@ -5,13 +5,12 @@ using System.IO;
 using System.Reflection;
 using InControl;
 using UnityEngine;
-using UnityEngine.EventSystems;
 
 internal sealed class PhotoReplayManager
 {
     const float BufferDurationSeconds = 5.0f;
     const int RingCapacity = 360; // ~5s a 72 FPS (ou 6s a 60 FPS), pre-alocado sem GC por frame
-    const int MaxGhostPool = 3;
+
 
     // Limites pre-alocados para Replay com Efeitos (VFX: particulas + trilhas + swipes de golpe)
     const int MaxVfxParticlesPerFrame = 96;
@@ -32,7 +31,7 @@ internal sealed class PhotoReplayManager
     public bool DodgeTrailEnabled = true;
     public float DodgeTrailIntensity = 0.65f; // 0.1..1.0
     public float DodgeTrailDuration = 0.34f;  // 0.15..0.80s
-    public int DodgeTrailMaxGhosts = 3;       // 2 ou 3 silhuetas
+
     public bool ReplayEffectsInPhoto = true;  // Mostrar efeitos/particulas/golpes gravados no Modo Foto
 
     static readonly string[] PhotoFilterNames = { "Normal", "Anime Limpo", "Noite Dramática", "P&B + Aura" };
@@ -136,17 +135,6 @@ internal sealed class PhotoReplayManager
         public LineRenderer[] CloneTrails;
     }
 
-    sealed class ActiveGhost
-    {
-        public VisualCloneActor Actor;
-        public Material GhostMat;
-        public float SpawnTime;
-        public float Duration;
-        public float PeakAlpha;
-        public Color BaseColor;
-        public bool Active;
-    }
-
     static readonly FieldInfo fiCanDodge = typeof(PlayerCharacter).GetField("m_canDodge", BindingFlags.Instance | BindingFlags.NonPublic);
     static readonly FieldInfo fiPlayerAnims = typeof(PlayerCharacter).GetField("m_playerAnimations", BindingFlags.Instance | BindingFlags.NonPublic);
     static FieldInfo fiDodgeLand;
@@ -209,9 +197,6 @@ internal sealed class PhotoReplayManager
     Quaternion savedCamRot;
     float savedCamFov;
     Behaviour disabledPlayerScript;
-    EventSystem disabledEventSystem;
-    CursorLockMode savedCursorLock;
-    bool savedCursorVisible;
 
     // Camera orbital livre
     float orbitYaw;
@@ -229,13 +214,6 @@ internal sealed class PhotoReplayManager
     float toastUntil;
     string toastMessage;
 
-    // Rastro de Esquiva (pool de 3 silhuetas translucidas)
-    readonly ActiveGhost[] ghosts = new ActiveGhost[MaxGhostPool];
-    Shader ghostShader;
-    bool wasDodging;
-    int dodgeBurstsRemaining;
-    float nextGhostSpawnTime;
-    float dodgeCooldownUntil;
     Vector3 prevPlayerPos;
     bool hasPrevPos;
 
@@ -322,8 +300,10 @@ internal sealed class PhotoReplayManager
         }
 
         // Partida Online (2+ jogadores): NUNCA pausa nem trava camera/controles! Salva foto instantanea limpa.
+        if (skins!=null) skins.ClearCrossfadeImmediate();
         if (!IsSoloMatch())
         {
+            ClearRibbons();
             TriggerOnlineInstantPhoto(local, gameCam);
             return false;
         }
@@ -376,7 +356,7 @@ internal sealed class PhotoReplayManager
         {
             if (photoActive) ExitPhotoMode();
             pendingCaptureKind = 0;
-            ClearTrackingAndGhosts();
+            ClearTrackingAndRibbons();
             return;
         }
 
@@ -419,7 +399,7 @@ internal sealed class PhotoReplayManager
 
     void RebuildRigBinding(PlayerCharacter player, int skinRev, string skinName)
     {
-        DestroyGhosts();
+        ClearRibbons();
         DestroyActor(ref photoPuppet);
         skinnedParts.Clear();
         staticWeapons.Clear();
@@ -431,8 +411,7 @@ internal sealed class PhotoReplayManager
         ringHead = 0;
         ringCount = 0;
         hasPrevPos = false;
-        wasDodging = false;
-        dodgeBurstsRemaining = 0;
+
 
         trackedPlayer = player;
         trackedSkinRevision = skinRev;
@@ -452,6 +431,10 @@ internal sealed class PhotoReplayManager
                 trailSources.Add(new TrackedTrailSource { Trail = trs[i], EmitterTf = trs[i].transform });
         }
 
+        Transform custom = player.transform.Find("LuzCustomSkinModel");
+        List<Renderer> originals=null, accessories;
+        if (custom && custom.gameObject.activeInHierarchy)
+            SkinManager.ClassifyActorRenderers(player.transform,out originals,out accessories);
         Renderer[] allRenderers = player.GetComponentsInChildren<Renderer>(true);
         for (int i = 0; i < allRenderers.Length; i++)
         {
@@ -462,6 +445,12 @@ internal sealed class PhotoReplayManager
             if (r.transform.name.StartsWith("LuzPhoto_", StringComparison.Ordinal) ||
                 r.transform.name.StartsWith("LuzGhost_", StringComparison.Ordinal))
                 continue;
+
+            if (SkinManager.HasAncestorNamed(r.transform,"LuzOutgoingFadeModel")) continue;
+            if (originals!=null && (originals.Contains(r) ||
+                (r is SkinnedMeshRenderer && !r.transform.IsChildOf(custom) && !r.enabled))) continue;
+            if (!IsTransientCombatEffectMesh(r) && (!r.enabled || !r.gameObject.activeInHierarchy)) continue;
+            if (!SupportedMaterials(r.sharedMaterials)) continue;
 
             // Malhas temporarias de arco de golpe / muzzle flash / shadow lines (normalmente começam inativas e ligam durante o ataque!)
             if (!r.enabled || IsTransientCombatEffectMesh(r))
@@ -556,15 +545,9 @@ internal sealed class PhotoReplayManager
         for (int i = 0; i < boneSet.Count; i++)
             boneIndexLookup[boneSet[i]] = i;
 
-        int partCursor = 0;
-        for (int i = 0; i < allRenderers.Length; i++)
+        foreach (SkinnedPartRigMap pm in skinnedParts)
         {
-            var smr = allRenderers[i] as SkinnedMeshRenderer;
-            if (smr == null || !smr.enabled || IsTransientCombatEffectMesh(smr) || smr.sharedMesh == null || smr.bones == null || smr.bones.Length == 0) continue;
-            if (smr.GetComponentInParent<Canvas>() != null) continue;
-            if (partCursor >= skinnedParts.Count) break;
-
-            SkinnedPartRigMap pm = skinnedParts[partCursor++];
+            SkinnedMeshRenderer smr = pm.SourceSmr;
             Transform[] bArr = smr.bones;
             for (int b = 0; b < bArr.Length; b++)
             {
@@ -958,9 +941,7 @@ internal sealed class PhotoReplayManager
             softGlowTex.hideFlags = HideFlags.HideAndDontSave;
         }
 
-        Shader addSh = Shader.Find("Particles/Additive");
-        if (addSh == null) addSh = Shader.Find("Legacy Shaders/Particles/Additive");
-        if (addSh == null) addSh = Shader.Find("Sprites/Default");
+        Shader addSh = FindSupportedShader("Particles/Additive", "Legacy Shaders/Particles/Additive", "Sprites/Default", "Unlit/Transparent", "Unlit/Texture");
 
         if (vfxParticleMat == null && addSh != null)
         {
@@ -979,7 +960,7 @@ internal sealed class PhotoReplayManager
         }
     }
 
-    VisualCloneActor CreateVisualCloneActor(string actorName, Material overrideMaterial, bool includeWeapons, bool includeVfxReplay)
+    VisualCloneActor CreateVisualCloneActor(string actorName, bool includeWeapons, bool includeVfxReplay)
     {
         if (!trackedPlayer || sourceBones == null) return null;
 
@@ -1030,23 +1011,9 @@ internal sealed class PhotoReplayManager
             if (bLen > 0)
                 smr.rootBone = cloneBones[Mathf.Clamp(pm.RootBoneIdxInRig, 0, bLen - 1)];
 
-            if (overrideMaterial != null)
-            {
-                int mCount = Mathf.Max(1, pm.SharedMaterials != null ? pm.SharedMaterials.Length : 1);
-                var mats = new Material[mCount];
-                for (int m = 0; m < mCount; m++) mats[m] = overrideMaterial;
-                smr.sharedMaterials = mats;
-                smr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                smr.receiveShadows = false;
-            }
-            else
-            {
-                // Atualiza materiais vivos do SkinnedMeshRenderer para evitar material destruido (rosa magenta) apos crossfade
-                Material[] liveMats = (pm.SourceSmr != null && pm.SourceSmr.sharedMaterials != null && pm.SourceSmr.sharedMaterials.Length > 0)
-                    ? pm.SourceSmr.sharedMaterials
-                    : pm.SharedMaterials;
-                smr.sharedMaterials = liveMats;
-            }
+            Material[] live = pm.SourceSmr ? pm.SourceSmr.sharedMaterials : pm.SharedMaterials;
+            if (SupportedMaterials(live)) smr.sharedMaterials=live;
+            else smr.enabled=false;
             smr.updateWhenOffscreen = true;
             cloneSmrs[i] = smr;
         }
@@ -1065,22 +1032,9 @@ internal sealed class PhotoReplayManager
                 MeshFilter mf = wgo.AddComponent<MeshFilter>();
                 mf.sharedMesh = wm.SharedMesh;
                 MeshRenderer mr = wgo.AddComponent<MeshRenderer>();
-                if (overrideMaterial != null)
-                {
-                    int mCount = Mathf.Max(1, wm.SharedMaterials != null ? wm.SharedMaterials.Length : 1);
-                    var mats = new Material[mCount];
-                    for (int m = 0; m < mCount; m++) mats[m] = overrideMaterial;
-                    mr.sharedMaterials = mats;
-                    mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                    mr.receiveShadows = false;
-                }
-                else
-                {
-                    Material[] liveWMats = (wm.SourceRenderer != null && wm.SourceRenderer.sharedMaterials != null && wm.SourceRenderer.sharedMaterials.Length > 0)
-                        ? wm.SourceRenderer.sharedMaterials
-                        : wm.SharedMaterials;
-                    mr.sharedMaterials = liveWMats;
-                }
+                Material[] live = wm.SourceRenderer ? wm.SourceRenderer.sharedMaterials : wm.SharedMaterials;
+                if (SupportedMaterials(live)) mr.sharedMaterials=live;
+                else mf.sharedMesh=null;
                 cloneWeps[i] = wgo.transform;
                 cloneWepMrs[i] = mr;
             }
@@ -1095,7 +1049,10 @@ internal sealed class PhotoReplayManager
         if (includeVfxReplay)
         {
             EnsureVfxMaterials();
-
+            if (!vfxParticleMat || !vfxTrailMat) includeVfxReplay=false;
+        }
+        if (includeVfxReplay)
+        {
             // 1) ParticleSystem dedicado usando SetParticles em World Space
             var vfxGo = new GameObject("LuzPhoto_VFXParticles");
             vfxGo.transform.SetParent(root.transform, false);
@@ -1128,7 +1085,8 @@ internal sealed class PhotoReplayManager
                     MeshFilter mf = sgo.AddComponent<MeshFilter>();
                     mf.sharedMesh = sm.SharedMesh;
                     MeshRenderer mr = sgo.AddComponent<MeshRenderer>();
-                    mr.sharedMaterials = sm.SharedMaterials;
+                    if (SupportedMaterials(sm.SharedMaterials)) mr.sharedMaterials=sm.SharedMaterials;
+                    else mr.GetComponent<MeshFilter>().sharedMesh=null;
                     mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                     mr.receiveShadows = false;
                     mr.enabled = false;
@@ -1319,13 +1277,17 @@ internal sealed class PhotoReplayManager
             ShowToast("Entre em uma partida viva para abrir o Modo Foto.");
             return false;
         }
+        if (skins!=null) skins.ClearCrossfadeImmediate();
         if (!IsSoloMatch())
         {
+            ClearRibbons();
             TriggerOnlineInstantPhoto(local, gameCam);
             return false;
         }
 
-        if (local != trackedPlayer || sourceBones == null || ringCount == 0)
+        ClearRibbons();
+        if (local != trackedPlayer || sourceBones == null || ringCount == 0 ||
+            (skins!=null && skins.AppliedRevision!=trackedSkinRevision))
         {
             RebuildRigBinding(local, skins != null ? skins.AppliedRevision : 0, skins != null ? skins.AppliedSkin : null);
             UpdateLiveTrailHistories();
@@ -1337,9 +1299,9 @@ internal sealed class PhotoReplayManager
             return false;
         }
 
-        HideActiveGhosts();
 
-        photoPuppet = CreateVisualCloneActor("LuzPhoto_Puppet", overrideMaterial: null, includeWeapons: true, includeVfxReplay: true);
+
+        photoPuppet = CreateVisualCloneActor("LuzPhoto_Puppet", includeWeapons: true, includeVfxReplay: true);
         if (photoPuppet == null)
         {
             ShowToast("Falha ao criar cópia visual do personagem.");
@@ -1348,7 +1310,7 @@ internal sealed class PhotoReplayManager
 
         HideLivePlayerAndVfxRenderers(local);
 
-        savedTimeScale = Time.timeScale > 0f ? Time.timeScale : 1f;
+        savedTimeScale = Time.timeScale;
         Time.timeScale = 0f;
 
         Behaviour ps = local.GetComponent("PlayerScript") as Behaviour;
@@ -1356,18 +1318,6 @@ internal sealed class PhotoReplayManager
         {
             disabledPlayerScript = ps;
             ps.enabled = false;
-        }
-
-        savedCursorVisible = Cursor.visible;
-        savedCursorLock = Cursor.lockState;
-        Cursor.visible = true;
-        Cursor.lockState = CursorLockMode.None;
-
-        EventSystem es = EventSystem.current;
-        if (es != null && es.enabled)
-        {
-            disabledEventSystem = es;
-            es.enabled = false;
         }
 
         activeCamera = gameCam;
@@ -1489,12 +1439,13 @@ internal sealed class PhotoReplayManager
         int rev = skins != null ? skins.AppliedRevision : 0;
         string sName = skins != null ? skins.AppliedSkin : null;
 
+        if (skins!=null) skins.ClearCrossfadeImmediate();
         RebuildRigBinding(local, rev, sName);
         lastRecordTime = -999f;
         UpdateLiveTrailHistories();
         RecordCurrentFrame(local);
 
-        photoPuppet = CreateVisualCloneActor("LuzPhoto_Puppet", overrideMaterial: null, includeWeapons: true, includeVfxReplay: true);
+        photoPuppet = CreateVisualCloneActor("LuzPhoto_Puppet", includeWeapons: true, includeVfxReplay: true);
         if (photoPuppet != null && ringCount > 0)
         {
             selectedChronoIndex = ringCount - 1;
@@ -1560,15 +1511,7 @@ internal sealed class PhotoReplayManager
             disabledPlayerScript.enabled = true;
             disabledPlayerScript = null;
         }
-        if (disabledEventSystem != null)
-        {
-            disabledEventSystem.enabled = true;
-            disabledEventSystem = null;
-        }
-
-        Time.timeScale = savedTimeScale > 0f ? savedTimeScale : 1f;
-        Cursor.visible = savedCursorVisible;
-        Cursor.lockState = savedCursorLock;
+        Time.timeScale = savedTimeScale;
 
         if (!string.IsNullOrEmpty(restoreNotice))
         {
@@ -1974,6 +1917,8 @@ internal sealed class PhotoReplayManager
         string modeTitle = fittingRoomMode ? "● PROVADOR DE SKINS 360°" : "● CENÁRIO CONGELADO NO INSTANTE ATUAL";
         string filterTag = ActivePhotoFilter > 0 ? ("  |  Filtro: " + PhotoFilterNames[ActivePhotoFilter]) : "";
 
+        if (fittingRoomMode && skins!=null)
+            GUI.Label(new Rect(18f,48f,Screen.width-36f,28f),skins.MotionStatus,badgeFrozenStyle);
         Rect topBanner = new Rect(18f, 16f, 680f, 28f);
         GUI.Label(topBanner,
             modeTitle + "  |  Replay Pose + VFX (" + GetRecordedSpanSeconds().ToString("F1", CultureInfo.InvariantCulture) + "s | " + curVfxCount + " fx)" + filterTag,
@@ -2135,57 +2080,74 @@ internal sealed class PhotoReplayManager
         GUILayout.EndArea();
     }
 
-    // ---- Rastro de Esquiva (2 ou 3 Silhuetas Translucidas com Cor da Aura) ----
+    sealed class Ribbon
+    {
+        public Transform Source;
+        public LineRenderer Line;
+        public readonly Vector3[] Points=new Vector3[24];
+        public readonly float[] Times=new float[24];
+        public int Count;
+    }
+    readonly List<Ribbon> ribbons=new List<Ribbon>();
+
+    void ClearRibbons()
+    {
+        foreach (Ribbon r in ribbons)
+            if (r.Line) { r.Line.enabled=false; UnityEngine.Object.Destroy(r.Line.gameObject); }
+        ribbons.Clear();
+    }
 
     void UpdateDodgeTrail(PlayerCharacter player)
     {
-        float now = Time.realtimeSinceStartup;
-
-        for (int i = 0; i < MaxGhostPool; i++)
+        if (!DodgeTrailEnabled) { if (ribbons.Count>0) ClearRibbons(); return; }
+        float now=Time.time;
+        bool dodge=DetectPlayerDodge(player,Time.realtimeSinceStartup);
+        if (!dodge && ribbons.Count==0) return;
+        if (ribbons.Count==0)
         {
-            ActiveGhost g = ghosts[i];
-            if (g == null || !g.Active) continue;
-            float age = now - g.SpawnTime;
-            if (age >= g.Duration || !DodgeTrailEnabled)
+            EnsureVfxMaterials();
+            if (!vfxTrailMat) return;
+            Transform custom=player.transform.Find("LuzCustomSkinModel");
+            Transform root=custom ? custom : player.transform;
+            Transform blade=null;
+            Transform[] anchors=new Transform[3];
+            foreach (Transform bone in root.GetComponentsInChildren<Transform>(true))
             {
-                g.Active = false;
-                if (g.Actor != null && g.Actor.Root != null)
-                    g.Actor.Root.SetActive(false);
-                continue;
+                if (bone.name.EndsWith(" L UpperArm")) anchors[0]=bone;
+                if (bone.name.EndsWith(" R UpperArm")) anchors[1]=bone;
+                if (bone.name.EndsWith(" R Hand")) anchors[2]=bone;
+                if (bone.name=="FarewellBlade") blade=bone;
             }
-            float t = 1f - Mathf.Clamp01(age / Mathf.Max(0.05f, g.Duration));
-            float alpha = g.PeakAlpha * (t * t);
-            if (g.GhostMat != null)
+            if (blade) anchors[2]=blade;
+            foreach (Transform bone in anchors)
             {
-                Color c = g.BaseColor;
-                c.a = alpha;
-                if (g.GhostMat.HasProperty("_Color")) g.GhostMat.SetColor("_Color", c);
-                if (g.GhostMat.HasProperty("_TintColor")) g.GhostMat.SetColor("_TintColor", c);
+                if (!bone) continue;
+                LineRenderer line=new GameObject("FarewellRibbon").AddComponent<LineRenderer>();
+                line.sharedMaterial=vfxTrailMat;
+                line.useWorldSpace=true;
+                line.SetWidth(.006f,.055f);
+                line.enabled=false;
+                ribbons.Add(new Ribbon {Source=bone,Line=line});
             }
         }
-
-        if (!DodgeTrailEnabled || ringCount < 3)
+        SkinThemesManager tm=SkinThemesManager.ActiveInstance;
+        Color c=tm!=null && !string.IsNullOrEmpty(trackedSkinName) ? tm.GetPreset(trackedSkinName).AuraColor : GetCharacterAuraColor(player);
+        foreach (Ribbon r in ribbons)
         {
-            wasDodging = false;
-            dodgeBurstsRemaining = 0;
-            return;
-        }
-
-        bool isDodgingNow = DetectPlayerDodge(player, now);
-        if (isDodgingNow && !wasDodging && now >= dodgeCooldownUntil)
-        {
-            dodgeCooldownUntil = now + 0.24f;
-            dodgeBurstsRemaining = Mathf.Clamp(DodgeTrailMaxGhosts, 2, MaxGhostPool);
-            nextGhostSpawnTime = now;
-        }
-        wasDodging = isDodgingNow;
-
-        if (dodgeBurstsRemaining > 0 && now >= nextGhostSpawnTime)
-        {
-            int poseChrono = Mathf.Max(0, ringCount - 2);
-            SpawnDodgeGhost(player, GetRingSlotFromChrono(poseChrono), now);
-            dodgeBurstsRemaining--;
-            nextGhostSpawnTime = now + 0.055f;
+            if (!r.Source || !r.Line) continue;
+            int n=0;
+            for (int i=0;i<r.Count;i++)
+                if (now-r.Times[i]<DodgeTrailDuration && !(i==0 && dodge && r.Count==24))
+                { r.Points[n]=r.Points[i]; r.Times[n++]=r.Times[i]; }
+            if (dodge && (n==0 || now-r.Times[n-1]>=.009f))
+            { r.Points[n]=r.Source.position; r.Times[n++]=now; }
+            r.Count=n;
+            r.Line.enabled=n>=2;
+            if (n<2) continue;
+            c.a=DodgeTrailIntensity*Mathf.Clamp01(1-(now-r.Times[n-1])/DodgeTrailDuration);
+            r.Line.SetColors(new Color(c.r,c.g,c.b,0),c);
+            r.Line.SetVertexCount(n);
+            for (int j=0;j<n;j++) r.Line.SetPosition(j,r.Points[j]);
         }
     }
 
@@ -2247,93 +2209,23 @@ internal sealed class PhotoReplayManager
         }
     }
 
-    void SpawnDodgeGhost(PlayerCharacter player, int ringSlot, float now)
+    static bool SupportedMaterials(Material[] mats)
     {
-        int bestIdx = 0;
-        float oldestTime = float.MaxValue;
-        for (int i = 0; i < MaxGhostPool; i++)
-        {
-            if (ghosts[i] == null || !ghosts[i].Active)
-            {
-                bestIdx = i;
-                break;
-            }
-            if (ghosts[i].SpawnTime < oldestTime)
-            {
-                oldestTime = ghosts[i].SpawnTime;
-                bestIdx = i;
-            }
-        }
-
-        ActiveGhost g = ghosts[bestIdx];
-        if (g == null)
-        {
-            Material mat = CreateTranslucentAuraMaterial();
-            VisualCloneActor actor = CreateVisualCloneActor("LuzGhost_" + bestIdx, mat, includeWeapons: false, includeVfxReplay: false);
-            if (actor == null)
-            {
-                if (mat != null) UnityEngine.Object.Destroy(mat);
-                return;
-            }
-            UnityEngine.Object.DontDestroyOnLoad(actor.Root);
-            g = new ActiveGhost
-            {
-                Actor = actor,
-                GhostMat = mat
-            };
-            ghosts[bestIdx] = g;
-        }
-
-        Color auraCol = GetCharacterAuraColor(player);
-        g.BaseColor = auraCol;
-        g.PeakAlpha = Mathf.Clamp(DodgeTrailIntensity, 0.08f, 0.95f) * 0.55f;
-        g.Duration = Mathf.Clamp(DodgeTrailDuration, 0.12f, 0.85f);
-        g.SpawnTime = now;
-        g.Active = true;
-
-        if (g.GhostMat != null)
-        {
-            Color c = auraCol;
-            c.a = g.PeakAlpha;
-            if (g.GhostMat.HasProperty("_Color")) g.GhostMat.SetColor("_Color", c);
-            if (g.GhostMat.HasProperty("_TintColor")) g.GhostMat.SetColor("_TintColor", c);
-            if (g.GhostMat.HasProperty("_EmissionColor"))
-            {
-                g.GhostMat.EnableKeyword("_EMISSION");
-                g.GhostMat.SetColor("_EmissionColor", auraCol * 0.65f);
-            }
-        }
-
-        if (g.Actor != null && g.Actor.Root != null)
-        {
-            g.Actor.Root.SetActive(true);
-            ApplyPoseToActor(g.Actor, ringSlot);
-        }
+        if (mats==null || mats.Length==0) return false;
+        foreach (Material m in mats)
+            if (!m || !m.shader || !m.shader.isSupported || m.shader.name=="Hidden/InternalErrorShader" ||
+                !FindSupportedShader(m.shader.name)) return false;
+        return true;
     }
 
-    Material CreateTranslucentAuraMaterial()
+    internal static Shader FindSupportedShader(params string[] names)
     {
-        if (ghostShader == null)
+        for (int i = 0; i < names.Length; i++)
         {
-            ghostShader = Shader.Find("Particles/Additive");
-            if (ghostShader == null) ghostShader = Shader.Find("Legacy Shaders/Particles/Additive");
-            if (ghostShader == null) ghostShader = Shader.Find("Sprites/Default");
-            if (ghostShader == null) ghostShader = Shader.Find("Standard");
+            Shader sh = Shader.Find(names[i]);
+            if (sh != null && sh.isSupported) return sh;
         }
-
-        var m = new Material(ghostShader);
-        if (m.shader.name == "Standard")
-        {
-            m.SetFloat("_Mode", 3f);
-            m.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            m.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.One);
-            m.SetInt("_ZWrite", 0);
-            m.DisableKeyword("_ALPHATEST_ON");
-            m.DisableKeyword("_ALPHABLEND_ON");
-            m.EnableKeyword("_ALPHAPREMULTIPLY_ON");
-            m.renderQueue = 3000;
-        }
-        return m;
+        return null;
     }
 
     public static Color GetCharacterAuraColor(PlayerCharacter player)
@@ -2360,35 +2252,10 @@ internal sealed class PhotoReplayManager
         }
     }
 
-    void HideActiveGhosts()
-    {
-        for (int i = 0; i < MaxGhostPool; i++)
-        {
-            if (ghosts[i] != null)
-            {
-                ghosts[i].Active = false;
-                if (ghosts[i].Actor != null && ghosts[i].Actor.Root != null)
-                    ghosts[i].Actor.Root.SetActive(false);
-            }
-        }
-    }
-
-    void DestroyGhosts()
-    {
-        for (int i = 0; i < MaxGhostPool; i++)
-        {
-            ActiveGhost g = ghosts[i];
-            if (g == null) continue;
-            DestroyActor(ref g.Actor);
-            if (g.GhostMat != null) UnityEngine.Object.Destroy(g.GhostMat);
-            ghosts[i] = null;
-        }
-    }
-
-    void ClearTrackingAndGhosts()
+    void ClearTrackingAndRibbons()
     {
         if (trackedPlayer == null && ringCount == 0) return;
-        DestroyGhosts();
+        ClearRibbons();
         DestroyActor(ref photoPuppet);
         skinnedParts.Clear();
         staticWeapons.Clear();
@@ -2422,7 +2289,7 @@ internal sealed class PhotoReplayManager
     {
         ActivePhotoFilter = 0;
         if (photoActive) ExitPhotoMode();
-        ClearTrackingAndGhosts();
+        ClearTrackingAndRibbons();
 
         if (softGlowTex) { UnityEngine.Object.Destroy(softGlowTex); softGlowTex = null; }
         if (vfxParticleMat) { UnityEngine.Object.Destroy(vfxParticleMat); vfxParticleMat = null; }

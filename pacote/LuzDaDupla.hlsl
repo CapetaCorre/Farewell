@@ -734,6 +734,15 @@ float3 ApplyLiquidGlass(float2 uv, float3 baseSrgb)
     float3 tintColor = float3(0.95, 0.97, 1.0);
     glassSrgb = lerp(glassSrgb, tintColor, whiteTint + topLight * 0.045);
 
+    // Wide curved reflection across the lens, including its center.
+    float2 lensXY = localPos / halfSize;
+    float2 reflectedUV = float2(1.0-uv.x,uv.y) + float2(lensXY.y,lensXY.x)*0.028*GlassParams.w;
+    float3 reflectedScene = GradeColor(SampleBlurredScene(clamp(reflectedUV,0.002,0.998),5.0));
+    float band = lensXY.x + lensXY.y*0.54 + 0.37*sin(CameraParams.z*0.35);
+    float sheen = exp2(-band*band*3.8);
+    glassSrgb = lerp(glassSrgb,reflectedScene,0.21+0.13*sheen);
+    glassSrgb += float3(0.70,0.86,1.0)*(0.065+0.105*sheen);
+
     // Brilho especular duplo (topo-esquerda + rebote canto oposto)
     float3 l1 = normalize(float3(-0.55, -0.72, 0.42));
     float3 l2 = normalize(float3( 0.55,  0.72, 0.42));

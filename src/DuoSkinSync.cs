@@ -52,6 +52,14 @@ internal sealed class DuoSkinSync
 
     public List<RemoteSkinState> ActiveRemotes { get { return activeRemotes; } }
 
+    public string GetRemoteSkin(int actorId)
+    {
+        RemoteSkinState st;
+        if (remotes.TryGetValue(actorId, out st) && st != null && st.HasSkin)
+            return st.SkinId;
+        return "";
+    }
+
     public DuoSkinSync()
     {
         RemoteSkinId = "";

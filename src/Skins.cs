@@ -38,12 +38,18 @@ internal sealed class SkinCatalogEntry
     public bool HasModWeaponVariant; // true se existir model_no_weapon.obj na pasta da skin
     public string Author;
     public string Notes;
+    public string ThemeTag = "";
+    public bool HasAuraColor;
+    public Color AuraColor = new Color(0.45f, 0.85f, 1.0f, 1.0f);
+    public bool HasExplicitAuraTransform;
+    public bool AuraTransformDefault = true;
+    public float AuraGlowDefault = -1f;
     public Texture2D Thumbnail;
     public SkinCompatStatus LastCompat = SkinCompatStatus.Unknown;
     public string LastCompatNote = "";
 }
 
-internal sealed class SkinManager
+internal sealed partial class SkinManager
 {
     public static readonly string[] KnownCharacters =
     {
@@ -169,11 +175,20 @@ internal sealed class SkinManager
         public Transform PlayerTf;
         public Transform[] ProxyBones;
         public Transform[] SourceBones;
+        public string[] BoneNames;
         public int[] ParentIdx;
         public Vector3[] HeadPos;
         public Vector3[] CharRestPos;
         public Quaternion[] CharRestRot;
         public Quaternion[] QPoseFix;
+        public Vector3 LastActorWorldPos;
+        public bool HasLastActorPos;
+        public Animation LegacyAnim;
+        public AnimationState[] CachedStates;
+        public int[] CachedStateKinds;
+        public FarewellMotion Motion;
+        public int DetectedAnimState;
+        public float AnimSyncPhase = -1f;
     }
 
     sealed class ObjSubmeshData
@@ -243,6 +258,13 @@ internal sealed class SkinManager
 
     readonly Dictionary<string, SkinCatalogEntry> catalogById = new Dictionary<string, SkinCatalogEntry>(StringComparer.OrdinalIgnoreCase);
     readonly List<Texture2D> catalogThumbnails = new List<Texture2D>();
+    readonly List<SkinCatalogEntry> filteredCatalogCache = new List<SkinCatalogEntry>();
+    int catalogRevision;
+    int cachedFilterRevision = -1;
+    string cachedFilterKey = null;
+    string cachedFilterCharKey = null;
+    int cachedCompatPlayerId = -1;
+    int cachedCompatRevision = -1;
 
     // Estado ativo da skin aplicada (restaurado integralmente no Restore)
     readonly List<RendererStateBackup> rendererBackups = new List<RendererStateBackup>();
@@ -264,6 +286,21 @@ internal sealed class SkinManager
     static Shader s_crossfadeShader;
     static readonly int PropTintColor = Shader.PropertyToID("_TintColor");
     static readonly int PropColor = Shader.PropertyToID("_Color");
+    static readonly int PropEmissionColor = Shader.PropertyToID("_EmissionColor");
+    static readonly int PropRimColor = Shader.PropertyToID("_RimColor");
+
+    struct AuraReactiveMaterialSlot
+    {
+        public Material Mat;
+        public bool HasEmissionProp;
+        public bool HasRimProp;
+        public bool HadEmissionKeyword;
+        public Color BaseEmission;
+        public Color BaseRim;
+    }
+    readonly List<AuraReactiveMaterialSlot> auraReactiveMats = new List<AuraReactiveMaterialSlot>(6);
+    Color lastAppliedAuraEmission = new Color(-1f, -1f, -1f, -1f);
+    float lastAppliedAuraRim = -1f;
 
     public bool IsCrossfading { get { return crossfade.Active; } }
 
@@ -356,6 +393,9 @@ internal sealed class SkinManager
         Catalog.Clear();
         catalogById.Clear();
         ClearThumbnails();
+        catalogRevision++;
+        cachedFilterRevision = -1;
+        cachedCompatRevision = -1;
 
         if (string.IsNullOrEmpty(SkinsDir) || !Directory.Exists(SkinsDir)) return;
 
@@ -381,6 +421,8 @@ internal sealed class SkinManager
         }
         s_hashCache.Clear();
         failedSkinKey = null;
+        if (SkinThemesManager.ActiveInstance != null)
+            SkinThemesManager.ActiveInstance.SyncWithCatalog(this);
     }
 
     void ClearThumbnails()
@@ -524,6 +566,34 @@ internal sealed class SkinManager
                     case "description":
                         entry.Notes = v;
                         break;
+                    case "theme":
+                    case "category":
+                        entry.ThemeTag = v;
+                        break;
+                    case "auracolor":
+                    case "aura_color":
+                    case "trailcolor":
+                        Color parsedAura;
+                        if (SkinThemesManager.TryParseColorValue(v, out parsedAura))
+                        {
+                            entry.AuraColor = parsedAura;
+                            entry.HasAuraColor = true;
+                        }
+                        break;
+                    case "auratransform":
+                    case "aura_transform":
+                        if (bool.TryParse(v, out b))
+                        {
+                            entry.AuraTransformDefault = b;
+                            entry.HasExplicitAuraTransform = true;
+                        }
+                        break;
+                    case "auraglow":
+                    case "aura_glow":
+                        float glowVal;
+                        if (float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out glowVal))
+                            entry.AuraGlowDefault = glowVal;
+                        break;
                 }
             }
         }
@@ -558,24 +628,42 @@ internal sealed class SkinManager
     {
         string charKey = currentPlayer ? DetectCharacterKey(currentPlayer) : CurrentCharacterKey;
         string eff = string.IsNullOrEmpty(filter) ? FilterCharacter : filter;
-        var list = new List<SkinCatalogEntry>(Catalog.Count);
+        int playerId = currentPlayer != null ? currentPlayer.GetInstanceID() : 0;
 
+        bool needCompat = (currentPlayer != null) &&
+            (cachedCompatRevision != catalogRevision || cachedCompatPlayerId != playerId);
+        if (needCompat)
+        {
+            for (int i = 0; i < Catalog.Count; i++)
+            {
+                SkinCatalogEntry e = Catalog[i];
+                EvaluateCompatibility(e, currentPlayer, out e.LastCompat, out e.LastCompatNote);
+            }
+            cachedCompatRevision = catalogRevision;
+            cachedCompatPlayerId = playerId;
+        }
+
+        if (cachedFilterRevision == catalogRevision &&
+            string.Equals(cachedFilterKey, eff, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(cachedFilterCharKey, charKey, StringComparison.OrdinalIgnoreCase))
+        {
+            return filteredCatalogCache;
+        }
+
+        filteredCatalogCache.Clear();
         for (int i = 0; i < Catalog.Count; i++)
         {
             SkinCatalogEntry e = Catalog[i];
-            if (currentPlayer != null)
-                EvaluateCompatibility(e, currentPlayer, out e.LastCompat, out e.LastCompatNote);
-
             if (string.IsNullOrEmpty(eff) || eff.Equals("All", StringComparison.OrdinalIgnoreCase))
             {
-                list.Add(e);
+                filteredCatalogCache.Add(e);
                 continue;
             }
 
             string targetChar = eff.Equals("Current", StringComparison.OrdinalIgnoreCase) ? charKey : eff;
             if (string.IsNullOrEmpty(targetChar))
             {
-                list.Add(e);
+                filteredCatalogCache.Add(e);
                 continue;
             }
 
@@ -584,9 +672,13 @@ internal sealed class SkinManager
                                string.Equals(e.TargetCharacter, targetChar, StringComparison.OrdinalIgnoreCase) ||
                                e.Kind == SkinKind.SkinnedModel;
             if (matchTarget)
-                list.Add(e);
+                filteredCatalogCache.Add(e);
         }
-        return list;
+
+        cachedFilterRevision = catalogRevision;
+        cachedFilterKey = eff;
+        cachedFilterCharKey = charKey;
+        return filteredCatalogCache;
     }
 
     public SkinCompatStatus EvaluateCompatibility(string skinId, PlayerCharacter player, out string reason)
@@ -1319,8 +1411,9 @@ internal sealed class SkinManager
         }
 
         SkinCatalogEntry entry = GetEntry(targetSkin);
-        bool effectiveHideWeapon = hideWeaponOverride || (entry != null && entry.HasExplicitHideWeapon && entry.HideWeaponDefault);
-        bool effectiveHideModWeapon = HideModWeapon && entry != null && entry.HasModWeaponVariant;
+        bool effectiveHideWeapon = hideWeaponOverride || (weaponPivot && appliedSkin==targetSkin && trackedActor==actor) || (entry != null && entry.HasExplicitHideWeapon && entry.HideWeaponDefault);
+        bool effectiveHideModWeapon = entry != null && entry.HasModWeaponVariant &&
+            (HideModWeapon || HasArmoryReplacement(targetSkin,actorKey));
 
         int aid = actor.GetInstanceID();
 
@@ -1579,8 +1672,20 @@ internal sealed class SkinManager
                 count++;
             }
         }
-        if (working != null)
-            r.sharedMaterials = working;
+            if (working != null)
+            {
+                r.sharedMaterials = working;
+                for (int k = 0; k < working.Length; k++)
+                    RegisterAuraReactiveMaterial(working[k]);
+            }
+            else
+            {
+                for (int k = 0; k < shared.Length; k++)
+                {
+                    if (spawnedMaterials.Contains(shared[k]))
+                        RegisterAuraReactiveMaterial(shared[k]);
+                }
+            }
         return count;
     }
 
@@ -1643,9 +1748,7 @@ internal sealed class SkinManager
     {
         if (s_crossfadeShader == null)
         {
-            s_crossfadeShader = Shader.Find("Particles/Additive");
-            if (s_crossfadeShader == null) s_crossfadeShader = Shader.Find("Legacy Shaders/Particles/Additive");
-            if (s_crossfadeShader == null) s_crossfadeShader = Shader.Find("Sprites/Default");
+            s_crossfadeShader = PhotoReplayManager.FindSupportedShader("Particles/Additive","Legacy Shaders/Particles/Additive","Sprites/Default");
         }
         if (s_crossfadeShader == null) return null;
 
@@ -1688,7 +1791,10 @@ internal sealed class SkinManager
             prevRoot.name = "LuzOutgoingFadeModel";
             snap.OutgoingRoot = prevRoot;
             snap.OutgoingRig = activeRig;
-            activeRig = null;
+            auraReactiveMats.Clear();
+        lastAppliedAuraEmission = new Color(-1f, -1f, -1f, -1f);
+        lastAppliedAuraRim = -1f;
+        activeRig = null;
 
             Renderer[] rs = prevRoot.GetComponentsInChildren<Renderer>(false);
             for (int i = 0; i < rs.Length; i++)
@@ -1837,7 +1943,7 @@ internal sealed class SkinManager
 
         // Continua animando o rig da skin 3D anterior enquanto ela dissolve!
         if (crossfade.OutgoingRig != null && crossfade.OutgoingRig.PlayerTf != null)
-            UpdateProxyRigTransforms(crossfade.OutgoingRig);
+            UpdateProxyRigTransforms(crossfade.OutgoingRig, null, applyThemeDelta: false);
 
         // Incoming: pulso senoidal de aura (sobe ate metade da transicao e zera limpo no final)
         if (crossfade.IncomingOverlayMat != null)
@@ -1849,7 +1955,7 @@ internal sealed class SkinManager
         }
     }
 
-    void ClearCrossfadeImmediate()
+    internal void ClearCrossfadeImmediate()
     {
         for (int i = 0; i < crossfade.IncomingRenderers.Count; i++)
         {
@@ -1863,6 +1969,7 @@ internal sealed class SkinManager
 
         if (crossfade.OutgoingRoot != null)
         {
+            crossfade.OutgoingRoot.SetActive(false);
             UnityEngine.Object.Destroy(crossfade.OutgoingRoot);
             crossfade.OutgoingRoot = null;
         }
@@ -1880,12 +1987,101 @@ internal sealed class SkinManager
         crossfade.Active = false;
     }
 
-    static void UpdateProxyRigTransforms(ProxyBoneRig rig)
+    static int ClassifyLegacyClipKind(string clipName)
+    {
+        if (string.IsNullOrEmpty(clipName)) return SkinThemesManager.AnimStateIdle;
+        string n = clipName.ToLowerInvariant();
+        if (n.Contains("special") || n.Contains("ultimate")) return 6;
+        if (n.Contains("attack") || n.Contains("combo") || n.Contains("heavy") || n.Contains("light") ||
+            n.Contains("special") || n.Contains("ult") || n.Contains("shoot") || n.Contains("fire") ||
+            n.Contains("slash") || n.Contains("strike") || n.Contains("punch") || n.Contains("kick") || n.Contains("barrage"))
+            return SkinThemesManager.AnimStateAttack;
+        if (n.Contains("dodge") || n.Contains("evade") || n.Contains("dash") || n.Contains("roll"))
+            return SkinThemesManager.AnimStateDodge;
+        if (n.Contains("jump") || n.Contains("fall") || n.Contains("air") || n.Contains("hover"))
+            return SkinThemesManager.AnimStateAir;
+        if (n.Contains("run") || n.Contains("walk") || n.Contains("sprint") || n.Contains("jog") || n.Contains("move"))
+            return SkinThemesManager.AnimStateMove;
+        if (n.Contains("taunt") || n.Contains("victory") || n.Contains("win") || n.Contains("emote"))
+            return SkinThemesManager.AnimStateTaunt;
+        return SkinThemesManager.AnimStateIdle;
+    }
+
+    static void CacheLegacyAnimStates(ProxyBoneRig rig)
+    {
+        if (rig == null || !rig.PlayerTf) return;
+        PlayerCharacter pc = rig.PlayerTf.GetComponent<PlayerCharacter>();
+        Animation anim = pc && pc.Animation ? pc.Animation : rig.PlayerTf.GetComponentInChildren<Animation>();
+        rig.LegacyAnim = anim;
+        if (!anim) return;
+        var states = new List<AnimationState>(32);
+        var kinds = new List<int>(32);
+        try
+        {
+            foreach (AnimationState st in anim)
+            {
+                if (st == null) continue;
+                states.Add(st);
+                kinds.Add(ClassifyLegacyClipKind(st.name));
+            }
+        }
+        catch { }
+        rig.CachedStates = states.ToArray();
+        rig.CachedStateKinds = kinds.ToArray();
+    }
+
+    static void ProbeLiveAnimState(ProxyBoneRig rig, bool isMovingFallback, out int animState, out bool isAttacking, out float syncPhase)
+    {
+        if (rig.CachedStates != null && rig.CachedStates.Length > 0 && rig.LegacyAnim != null)
+        {
+            float best = .05f;
+            rig.DetectedAnimState = isMovingFallback ? 1 : 0;
+            rig.AnimSyncPhase = -1;
+            for (int i=0;i<rig.CachedStates.Length;i++)
+            {
+                AnimationState st = rig.CachedStates[i];
+                if (st==null || !st.enabled || st.weight<=best) continue;
+                best=st.weight;
+                rig.DetectedAnimState=rig.CachedStateKinds[i];
+                rig.AnimSyncPhase=st.normalizedTime;
+            }
+            animState = rig.DetectedAnimState;
+            isAttacking = animState == SkinThemesManager.AnimStateAttack;
+            syncPhase = rig.AnimSyncPhase;
+            return;
+        }
+
+        animState = isMovingFallback ? SkinThemesManager.AnimStateMove : SkinThemesManager.AnimStateIdle;
+        isAttacking = false;
+        syncPhase = -1f;
+    }
+
+    static void UpdateProxyRigTransforms(ProxyBoneRig rig, string skinId, bool applyThemeDelta)
     {
         Transform pTf = rig.PlayerTf;
         if (!pTf) return;
         Quaternion playerRot = pTf.rotation;
         Quaternion invPlayerRot = Quaternion.Inverse(playerRot);
+
+        bool isMoving = false;
+        int animState = -1;
+        bool isAttacking = false;
+        float syncPhase = -1f;
+        if (applyThemeDelta)
+        {
+            Vector3 curPos = pTf.position;
+            if (rig.HasLastActorPos)
+            {
+                float dt = Mathf.Max(0.001f, Time.deltaTime);
+                float spdSqr = (curPos - rig.LastActorWorldPos).sqrMagnitude / (dt * dt);
+                isMoving = spdSqr > 0.35f;
+            }
+            rig.LastActorWorldPos = curPos;
+            rig.HasLastActorPos = true;
+            ProbeLiveAnimState(rig, isMoving, out animState, out isAttacking, out syncPhase);
+        }
+
+        SkinThemesManager tm = applyThemeDelta ? SkinThemesManager.ActiveInstance : null;
         int n = rig.ProxyBones.Length;
         for (int i = 0; i < n; i++)
         {
@@ -1904,6 +2100,95 @@ internal sealed class SkinManager
                 dst.localPosition = livePosInPlayer * sy;
             }
             dst.rotation = playerRot * rProxy;
+        }
+        if (tm!=null && rig.Motion!=null)
+        {
+            SkinAnimPreset preset = tm.GetPreset(skinId);
+            PlayerCharacter owner=pTf.GetComponent<PlayerCharacter>();
+            bool tired=owner && owner.Stats!=null && owner.Stats.MaxShield>0 && owner.Stats.ShieldPercentage<.25f;
+            rig.Motion.Apply(rig.ProxyBones,animState,syncPhase,preset,tm.MotionWeight(preset),tired);
+        }
+    }
+
+    void RegisterAuraReactiveMaterial(Material mat)
+    {
+        if (!mat) return;
+        for (int i = 0; i < auraReactiveMats.Count; i++)
+        {
+            if (ReferenceEquals(auraReactiveMats[i].Mat, mat))
+                return;
+        }
+        bool hasEmis = mat.HasProperty(PropEmissionColor);
+        // Evita uma camada opaca de cor sobre toda a textura.
+        if (hasEmis && mat.HasProperty("_EmissionMap") && !mat.GetTexture("_EmissionMap") &&
+            mat.HasProperty("_MainTex") && mat.mainTexture)
+            mat.SetTexture("_EmissionMap",mat.mainTexture);
+        bool hasRim = mat.HasProperty(PropRimColor);
+        if (!hasEmis && !hasRim) return;
+
+        var slot = new AuraReactiveMaterialSlot
+        {
+            Mat = mat,
+            HasEmissionProp = hasEmis,
+            HasRimProp = hasRim,
+            HadEmissionKeyword = mat.IsKeywordEnabled("_EMISSION"),
+            BaseEmission = hasEmis ? mat.GetColor(PropEmissionColor) : Color.black,
+            BaseRim = hasRim ? mat.GetColor(PropRimColor) : Color.black
+        };
+        auraReactiveMats.Add(slot);
+    }
+
+    void UpdateAuraReactiveMaterialsTick()
+    {
+        if (auraReactiveMats.Count == 0 || crossfade.Active) return;
+
+        Color glow = Color.black;
+        float rimStr = 0f;
+        SkinThemesManager tm = SkinThemesManager.ActiveInstance;
+        if (tm != null && !string.IsNullOrEmpty(appliedSkin) && trackedActor != null)
+            tm.EvaluateActorAuraEmission(appliedSkin, trackedActor, out glow, out rimStr);
+
+        // Evita SetColor redundante se o valor praticamente nao mudou neste quadro
+        float diff = Mathf.Abs(glow.r - lastAppliedAuraEmission.r) +
+                     Mathf.Abs(glow.g - lastAppliedAuraEmission.g) +
+                     Mathf.Abs(glow.b - lastAppliedAuraEmission.b) +
+                     Mathf.Abs(rimStr - lastAppliedAuraRim);
+        if (diff < 0.004f) return;
+
+        lastAppliedAuraEmission = glow;
+        lastAppliedAuraRim = rimStr;
+        bool activeGlow = (glow.r + glow.g + glow.b) > 0.004f;
+
+        for (int i = 0; i < auraReactiveMats.Count; i++)
+        {
+            AuraReactiveMaterialSlot s = auraReactiveMats[i];
+            if (!s.Mat) continue;
+
+            if (s.HasEmissionProp)
+            {
+                Color accent=glow*.18f;
+                Color targetEmis = new Color(
+                    Mathf.Clamp01(s.BaseEmission.r + accent.r),
+                    Mathf.Clamp01(s.BaseEmission.g + accent.g),
+                    Mathf.Clamp01(s.BaseEmission.b + accent.b),
+                    s.BaseEmission.a);
+                s.Mat.SetColor(PropEmissionColor, targetEmis);
+                if (activeGlow || s.HadEmissionKeyword)
+                    s.Mat.EnableKeyword("_EMISSION");
+                else
+                    s.Mat.DisableKeyword("_EMISSION");
+            }
+            if (s.HasRimProp)
+            {
+                Color targetRim = activeGlow
+                    ? new Color(
+                        Mathf.Clamp01(s.BaseRim.r + glow.r * 1.35f),
+                        Mathf.Clamp01(s.BaseRim.g + glow.g * 1.35f),
+                        Mathf.Clamp01(s.BaseRim.b + glow.b * 1.35f),
+                        Mathf.Max(s.BaseRim.a, rimStr * 0.75f))
+                    : s.BaseRim;
+                s.Mat.SetColor(PropRimColor, targetRim);
+            }
         }
     }
 
@@ -1928,7 +2213,22 @@ internal sealed class SkinManager
         }
 
         if (activeRig != null && activeRig.PlayerTf != null)
-            UpdateProxyRigTransforms(activeRig);
+        {
+            bool allowTheme = !string.IsNullOrEmpty(appliedSkin) && !appliedSkin.StartsWith(PlayableSkinPrefix, StringComparison.OrdinalIgnoreCase);
+            if (allowTheme && SkinThemesManager.ActiveInstance!=null)
+            {
+                if (activeRig.Motion==null)
+                {
+                    string[] slots=Array.ConvertAll<string,string>(activeRig.BoneNames,CanonicalHumanoidSlot);
+                    activeRig.Motion=new FarewellMotion(GetSkinFolderPath(appliedSkin),slots,
+                        SkinThemesManager.ActiveInstance.GetArmoryBinding(appliedSkin,CurrentCharacterKey));
+                }
+                UpdateArmory(activeRig.Motion.Binding);
+            }
+            UpdateProxyRigTransforms(activeRig, appliedSkin, allowTheme);
+        }
+
+        UpdateAuraReactiveMaterialsTick();
     }
 
     public void ForceReload()
@@ -1945,6 +2245,7 @@ internal sealed class SkinManager
 
     void Restore(bool silent)
     {
+        ClearArmory();
         ClearCrossfadeImmediate();
 
         // 1) Restaura materiais modificados (texturas, cores e keywords exatas anteriores)
@@ -2021,6 +2322,9 @@ internal sealed class SkinManager
         }
         loadedTextures.Clear();
 
+        auraReactiveMats.Clear();
+        lastAppliedAuraEmission = new Color(-1f, -1f, -1f, -1f);
+        lastAppliedAuraRim = -1f;
         activeRig = null;
         trackedActor = null;
         activeTexMap = null;
@@ -2181,7 +2485,7 @@ internal sealed class SkinManager
         return false;
     }
 
-    static bool HasAncestorNamed(Transform t, string ancestorName)
+    internal static bool HasAncestorNamed(Transform t, string ancestorName)
     {
         while (t != null)
         {
@@ -2579,6 +2883,7 @@ internal sealed class SkinManager
                 PlayerTf = actorRoot,
                 ProxyBones = new Transform[totalBones],
                 SourceBones = plan.MatchedSourceBones,
+                BoneNames = plan.BoneNames,
                 ParentIdx = plan.ParentIdx,
                 HeadPos = plan.HeadPos,
                 CharRestPos = new Vector3[totalBones],
@@ -2667,6 +2972,7 @@ internal sealed class SkinManager
                 }
             }
 
+            CacheLegacyAnimStates(rig);
             activeRig = rig;
         }
 
@@ -2688,7 +2994,25 @@ internal sealed class SkinManager
             smr.sharedMesh = meshCopy;
             smr.bones = skinBones;
             smr.rootBone = rootBone;
-            smr.sharedMaterials = plan.PlayableTpl.SharedMaterials;
+
+            // Clona materiais nativos para esta instancia (permite Transformacao por Aura sem poluir o prefab compartilhado!)
+            Material[] tplMats = plan.PlayableTpl.SharedMaterials;
+            if (tplMats != null && tplMats.Length > 0)
+            {
+                var clonedMats = new Material[tplMats.Length];
+                for (int mi = 0; mi < tplMats.Length; mi++)
+                {
+                    if (tplMats[mi] != null)
+                    {
+                        var cm = new Material(tplMats[mi]);
+                        cm.name = tplMats[mi].name;
+                        spawnedMaterials.Add(cm);
+                        RegisterAuraReactiveMaterial(cm);
+                        clonedMats[mi] = cm;
+                    }
+                }
+                smr.sharedMaterials = clonedMats;
+            }
             smr.updateWhenOffscreen = true;
             Tick();
             return;
@@ -2769,11 +3093,39 @@ internal sealed class SkinManager
         Tick();
     }
 
+    static Shader s_actorFallbackShader;
+
+    Shader FindActorTexturedShader()
+    {
+        if (s_actorFallbackShader) return s_actorFallbackShader;
+        if (!trackedActor) return null;
+        Renderer[] rs = trackedActor.GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < rs.Length; i++)
+        {
+            Material[] ms = rs[i] ? rs[i].sharedMaterials : null;
+            if (ms == null) continue;
+            for (int k = 0; k < ms.Length; k++)
+            {
+                Material m = ms[k];
+                if (m && m.shader && m.shader.isSupported && m.HasProperty("_MainTex") && !spawnedMaterials.Contains(m))
+                {
+                    s_actorFallbackShader = m.shader;
+                    return s_actorFallbackShader;
+                }
+            }
+        }
+        return null;
+    }
+
     Material BuildCustomSkinMaterial(Texture2D mainTex, Texture2D normalTex, Texture2D emissionTex, Color? tint)
     {
         Shader sh = Shader.Find("Standard");
-        if (!sh) sh = Shader.Find("Diffuse");
-        if (!sh) sh = Shader.Find("Legacy Shaders/Diffuse");
+        if (!sh || !sh.isSupported) sh = Shader.Find("Diffuse");
+        if (!sh || !sh.isSupported) sh = Shader.Find("Legacy Shaders/Diffuse");
+        // Fallback anti-magenta: shaders nao incluidos no build do jogo retornam null/unsupported.
+        // Reaproveita o shader real do corpo do personagem (garantidamente presente e compilado).
+        if (!sh || !sh.isSupported) sh = FindActorTexturedShader();
+        if (!sh) sh = Shader.Find("Unlit/Texture");
         var mat = new Material(sh);
         if (mainTex != null && mat.HasProperty("_MainTex")) mat.mainTexture = mainTex;
         if (normalTex != null && mat.HasProperty("_BumpMap"))
@@ -2789,6 +3141,7 @@ internal sealed class SkinManager
         if (tint.HasValue && mat.HasProperty("_Color")) mat.color = tint.Value;
         if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", 0.25f);
         spawnedMaterials.Add(mat);
+        RegisterAuraReactiveMaterial(mat);
         return mat;
     }
 
@@ -3539,8 +3892,7 @@ internal sealed class SkinManager
     static Texture2D LoadThumbnail(string path, int maxDim)
     {
         Texture2D full = null;
-        RenderTexture rt = null;
-        RenderTexture prev = RenderTexture.active;
+        Texture2D small = null;
         try
         {
             byte[] bytes = File.ReadAllBytes(path);
@@ -3563,16 +3915,23 @@ internal sealed class SkinManager
             int w = full.width >= full.height ? maxDim : Mathf.Max(1, Mathf.RoundToInt(maxDim * (full.width / (float)full.height)));
             int h = full.height > full.width ? maxDim : Mathf.Max(1, Mathf.RoundToInt(maxDim * (full.height / (float)full.width)));
 
-            rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
-            Graphics.Blit(full, rt);
-            RenderTexture.active = rt;
-
-            var small = new Texture2D(w, h, TextureFormat.RGBA32, false);
-            small.ReadPixels(new Rect(0, 0, w, h), 0, 0);
+            // O catálogo também é montado fora do ciclo de renderização.
+            // Evita ler um RenderTexture sem conteúdo ou copiar um atlas inteiro para o heap.
+            small = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            var pixels = new Color32[w * h];
+            for (int y = 0; y < h; ++y)
+            {
+                float v = (y + 0.5f) / h;
+                for (int x = 0; x < w; ++x)
+                    pixels[y * w + x] = full.GetPixelBilinear((x + 0.5f) / w, v);
+            }
+            small.SetPixels32(pixels);
             small.Apply(false, true);
             small.wrapMode = TextureWrapMode.Clamp;
             small.filterMode = FilterMode.Bilinear;
-            return small;
+            Texture2D result = small;
+            small = null;
+            return result;
         }
         catch
         {
@@ -3580,8 +3939,7 @@ internal sealed class SkinManager
         }
         finally
         {
-            RenderTexture.active = prev;
-            if (rt != null) RenderTexture.ReleaseTemporary(rt);
+            if (small != null) UnityEngine.Object.Destroy(small);
             if (full != null) UnityEngine.Object.Destroy(full);
         }
     }
@@ -3696,27 +4054,44 @@ internal sealed class SkinManager
 
     static Quaternion QuaternionFromMatrix(Matrix4x4 m)
     {
-        float tr = m.m00 + m.m11 + m.m22;
+        // Normaliza as 3 colunas de base para imunizar contra escala do FBX/prefab (ex: 0.01 ou 0.99999994)
+        Vector3 c0 = new Vector3(m.m00, m.m10, m.m20);
+        Vector3 c1 = new Vector3(m.m01, m.m11, m.m21);
+        Vector3 c2 = new Vector3(m.m02, m.m12, m.m22);
+        float l0 = c0.magnitude;
+        float l1 = c1.magnitude;
+        float l2 = c2.magnitude;
+        if (l0 > 1e-6f) c0 /= l0; else c0 = new Vector3(1f, 0f, 0f);
+        if (l1 > 1e-6f) c1 /= l1; else c1 = new Vector3(0f, 1f, 0f);
+        if (l2 > 1e-6f) c2 /= l2; else c2 = new Vector3(0f, 0f, 1f);
+        if (Vector3.Dot(Vector3.Cross(c0, c1), c2) < 0f)
+            c2 = -c2;
+
+        float m00 = c0.x, m10 = c0.y, m20 = c0.z;
+        float m01 = c1.x, m11 = c1.y, m21 = c1.z;
+        float m02 = c2.x, m12 = c2.y, m22 = c2.z;
+
+        float tr = m00 + m11 + m22;
         Quaternion q;
         if (tr > 0f)
         {
             float s = Mathf.Sqrt(tr + 1f) * 2f;
-            q = new Quaternion((m.m21 - m.m12) / s, (m.m02 - m.m20) / s, (m.m10 - m.m01) / s, 0.25f * s);
+            q = new Quaternion((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25f * s);
         }
-        else if (m.m00 > m.m11 && m.m00 > m.m22)
+        else if (m00 > m11 && m00 > m22)
         {
-            float s = Mathf.Sqrt(1f + m.m00 - m.m11 - m.m22) * 2f;
-            q = new Quaternion(0.25f * s, (m.m01 + m.m10) / s, (m.m02 + m.m20) / s, (m.m21 - m.m12) / s);
+            float s = Mathf.Sqrt(1f + m00 - m11 - m22) * 2f;
+            q = new Quaternion(0.25f * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s);
         }
-        else if (m.m11 > m.m22)
+        else if (m11 > m22)
         {
-            float s = Mathf.Sqrt(1f + m.m11 - m.m00 - m.m22) * 2f;
-            q = new Quaternion((m.m01 + m.m10) / s, 0.25f * s, (m.m12 + m.m21) / s, (m.m02 - m.m20) / s);
+            float s = Mathf.Sqrt(1f + m11 - m00 - m22) * 2f;
+            q = new Quaternion((m01 + m10) / s, 0.25f * s, (m12 + m21) / s, (m02 - m20) / s);
         }
         else
         {
-            float s = Mathf.Sqrt(1f + m.m22 - m.m00 - m.m11) * 2f;
-            q = new Quaternion((m.m02 + m.m20) / s, (m.m12 + m.m21) / s, 0.25f * s, (m.m10 - m.m01) / s);
+            float s = Mathf.Sqrt(1f + m22 - m00 - m11) * 2f;
+            q = new Quaternion((m02 + m20) / s, (m12 + m21) / s, 0.25f * s, (m10 - m01) / s);
         }
         float mag = Mathf.Sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
         if (mag > 1e-6f) { q.x /= mag; q.y /= mag; q.z /= mag; q.w /= mag; }

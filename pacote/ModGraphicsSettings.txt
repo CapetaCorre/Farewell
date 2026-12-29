@@ -1,0 +1,77 @@
+camera aspect 1.777778
+camera farclipplane 500
+camera nearclipplane 0.3
+camera fov 50
+camera orthographic False
+camera orthographicsize 5
+camera renderingpath -1
+camera clearstencilafterlightingpass False
+camera depth 0
+camera depthtexturemode 1
+camera hdr False
+camera opaquesortmode 0
+camera transparencysortmode 0
+camera cullingmask -36865
+setqualitylevel 3
+anisotropicfiltering 2
+antialiasing 0
+blendweights 4
+lodbias 1
+maximumlodlevel 0
+maxqueuedframes 2
+mastertexturelimit 0
+particleraycastbudget 512
+pixellightcount 8
+realtimereflectionprobes False
+shadowcascades 4
+shadowcascade2split 0.3333333
+shadowcascade4split 0.06666667 0.2 0.4666666
+shadowdistance 300
+shadownearplaneoffset 2
+shadowprojection 1
+shadowresolution 2
+softvegetation True
+vsynccount 1
+pixellightcount2 8
+globalmaximumlod 2147483647
+lights bounceintensity 0.67
+lights intensity 1.67
+lights range 10
+lights rendermode 0
+lights shadows 2
+lights shadowbias 0.1
+lights shadownearplane 0.2
+lights shadownormalbias 0
+lights shadowstrength 1
+lights enable False
+render ambientmode 1
+render ambientintensity 0.88
+render fog True
+render fogdensity 0.004
+render fogstartdistance 0
+render fogenddistance 300
+render fogmode 3
+render flarefadespeed 3
+render flarestrength 1
+render halostrength 0.5
+render reflectionbounces 3
+render reflectionintensity 1
+render defaultreflectionresolution 128
+render defaultreflectionmode 0
+lightmapsmode 1
+terrain basemapdistance 1000
+terrain collectdetailpatches True
+terrain detailobjectdensity 1
+terrain detailobjectdistance 80
+terrain drawheightmap True
+terrain drawtreesandfoliage True
+terrain heightmappixelerror 60
+terrain heightmapmaximumlod 0
+terrain treedistance 2000
+terrain treemaximumfulllodcount 50
+terrain shadows False
+terrain wavinggrassamount 0.482
+terrain wavinggrassspeed 0.177
+terrain wavinggrassstrength 0.281
+terrain basemapresolution 1024
+resolution 1920 1080 180

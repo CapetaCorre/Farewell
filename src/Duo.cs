@@ -59,6 +59,67 @@ internal sealed class Duo
     GUIStyle labelStyle;
     GUIStyle smallStyle;
     GUIStyle badgeStyle;
+    readonly GUIContent tmpContent = new GUIContent();
+    int pinnedActorId;
+    public int PinnedActorId { get { return pinnedActorId; } set { pinnedActorId = value; } }
+
+    struct AllyCardData
+    {
+        public bool valid;
+        public int actorId;
+        public string initial;
+        public string name;
+        public Color accent;
+        public int aura;
+        public bool full;
+        public bool down;
+        public float dist;
+        public string statusText;
+        public Texture2D portrait;
+    }
+    readonly AllyCardData[] squadCards = new AllyCardData[3];
+    int squadCount;
+
+    public string PinnedAllyName
+    {
+        get
+        {
+            if (pinnedActorId <= 0) return "Automático";
+            for (int i = 0; i < squadCount; i++)
+                if (squadCards[i].valid && squadCards[i].actorId == pinnedActorId)
+                    return squadCards[i].name;
+            return "ID " + pinnedActorId;
+        }
+    }
+
+    public string CyclePinnedAlly()
+    {
+        if (squadCount <= 0)
+        {
+            pinnedActorId = 0;
+            return "";
+        }
+        if (pinnedActorId <= 0)
+        {
+            pinnedActorId = squadCards[0].actorId;
+            return squadCards[0].name;
+        }
+        for (int i = 0; i < squadCount; i++)
+        {
+            if (squadCards[i].actorId == pinnedActorId)
+            {
+                if (i + 1 < squadCount)
+                {
+                    pinnedActorId = squadCards[i + 1].actorId;
+                    return squadCards[i + 1].name;
+                }
+                pinnedActorId = 0;
+                return "";
+            }
+        }
+        pinnedActorId = 0;
+        return "";
+    }
 
     // Caches anti-GC / anti-CPU (OnGUI roda 2+ vezes por quadro)
     static readonly GUIContent s_tmpContent = new GUIContent();
@@ -125,6 +186,7 @@ internal sealed class Duo
         wasSynergyReady = false;
         lowAuraPulseTimer = 0f;
         specialToastTimer = 0f;
+        squadCount = 0;
     }
 
     void DestroyTextures()
@@ -141,13 +203,71 @@ internal sealed class Duo
     }
 
     // Coleta de dados (chamada a ~250 ms pelo Luz.cs)
-    public void Update(PlayerCharacter local, List<PlayerCharacter> players)
+    public void Update(PlayerCharacter local, List<PlayerCharacter> players, SkinManager skins = null, DuoSkinSync skinSync = null)
     {
         if (players == null || players.Count < 2) { Clear(); return; }
+        // Atualiza mini-cards compactos para até 3 aliados (Formação de Quatro)
+        squadCount = 0;
+        for (int i = 0; i < players.Count && squadCount < 3; i++)
+        {
+            PlayerCharacter p = players[i];
+            if (!p || p == local || p.Data == null) continue;
+            AllyCardData cd = new AllyCardData();
+            cd.valid = true;
+            cd.actorId = p.Data.PhotonPlayerID;
+            cd.name = p.name;
+            cd.initial = GetPartnerInitial(p.name);
+            cd.accent = GetPartnerColor(p.name);
+            cd.down = p.IsDead;
+            cd.dist = local ? Vector3.Distance(local.transform.position, p.transform.position) : 0f;
+            bool own = p.photonView && p.photonView.isMine;
+            if (p.Stats && own)
+            {
+                cd.aura = p.Stats.MaxShield > 0 ? Mathf.RoundToInt(p.Stats.ShieldPercentage * 100) : -1;
+                cd.full = p.Stats.MaxSpecial > 0 && p.Stats.CurrentSpecial >= p.Stats.MaxSpecial;
+            }
+            else if (share && Time.realtimeSinceStartup < expires && PrivatePair() && cd.actorId == actor)
+            {
+                cd.aura = remoteAura;
+                cd.full = ready;
+            }
+            else
+            {
+                cd.aura = -1;
+                cd.full = false;
+            }
+            cd.statusText = cd.down
+                ? "RESGATE"
+                : (cd.full ? "★ " : "") + (cd.aura >= 0 ? cd.aura + "% " : "") + Mathf.RoundToInt(cd.dist) + "m";
+            // Tenta carregar foto real (preview.png) da skin mod do aliado
+            cd.portrait = null;
+            if (p.Data != null && skins != null && skinSync != null)
+            {
+                string skinId = skinSync.GetRemoteSkin(p.Data.PhotonPlayerID);
+                if (!string.IsNullOrEmpty(skinId))
+                {
+                    var entry = skins.GetEntry(skinId);
+                    if (entry != null && entry.Thumbnail) cd.portrait = entry.Thumbnail;
+                }
+            }
+            squadCards[squadCount++] = cd;
+        }
+
         PlayerCharacter next = null;
-        if (partner && partner != local && players.Contains(partner))
+        if (pinnedActorId > 0)
+        {
+            for (int i = 0; i < players.Count; i++)
+            {
+                if (players[i] && players[i] != local && players[i].Data != null && players[i].Data.PhotonPlayerID == pinnedActorId)
+                {
+                    next = players[i];
+                    break;
+                }
+            }
+        }
+        if (!next && partner && partner != local && players.Contains(partner))
             next = partner;
-        else
+        if (!next)
         {
             for (int i = 0; i < players.Count; i++)
             {
@@ -269,6 +389,86 @@ internal sealed class Duo
         }
 
         DrawHud(outside, delta, screenPos, dist, occluded, isDown, value, full, dataValid, accent, emblem, label);
+        if (squadCount > 1)
+            DrawSquadCards(Mathf.Clamp(Screen.height / 1080f, 0.65f, 2f) * Mathf.Clamp(scale, 0.6f, 1.8f), Mathf.Clamp01(opacity) * (menuOpen ? 0.35f : 1f));
+    }
+
+    void DrawSquadCards(float uiScale, float alpha)
+    {
+        if (alpha <= 0.02f || squadCount <= 0) return;
+        EnsureStyles();
+        EnsureTextures();
+
+        float cardW = 148f * uiScale;
+        float cardH = 34f * uiScale;
+        float gap = 6f * uiScale;
+        float startX = Mathf.Max(14f, Screen.width * 0.015f);
+        float startY = Screen.height * 0.32f;
+
+        Color saved = GUI.color;
+        for (int i = 0; i < squadCount; i++)
+        {
+            AllyCardData cd = squadCards[i];
+            if (!cd.valid) continue;
+            bool isPinned = pinnedActorId > 0 && cd.actorId == pinnedActorId;
+            Rect r = new Rect(startX, startY + i * (cardH + gap), cardW, cardH);
+
+            GUI.color = cd.down
+                ? new Color(0.28f, 0.04f, 0.05f, 0.90f * alpha)
+                : new Color(0.03f, 0.045f, 0.075f, 0.84f * alpha);
+            GUI.DrawTexture(r, Texture2D.whiteTexture);
+
+            Color accent = cd.down ? new Color(1f, 0.32f, 0.28f, alpha) : new Color(cd.accent.r, cd.accent.g, cd.accent.b, alpha);
+            GUI.color = accent;
+            GUI.DrawTexture(new Rect(r.x, r.y, Mathf.Max(3f, 4f * uiScale), r.height), Texture2D.whiteTexture);
+
+            if (isPinned)
+            {
+                GUI.color = new Color(1f, 0.88f, 0.38f, 0.95f * alpha);
+                GUI.DrawTexture(new Rect(r.x, r.y, r.width, 1.5f), Texture2D.whiteTexture);
+            }
+
+            float bsz = 26f * uiScale;
+            Rect br = new Rect(r.x + 7f * uiScale, r.y + (r.height - bsz) * 0.5f, bsz, bsz);
+            if (cd.portrait)
+            {
+                GUI.color = new Color(0.05f, 0.06f, 0.09f, 0.96f * alpha);
+                GUI.DrawTexture(new Rect(br.x - 1f, br.y - 1f, br.width + 2f, br.height + 2f), Texture2D.whiteTexture);
+                GUI.color = new Color(1f, 1f, 1f, alpha);
+                GUI.DrawTexture(br, cd.portrait, ScaleMode.ScaleAndCrop);
+                GUI.color = accent;
+                GUI.DrawTexture(new Rect(br.x - 1f, br.yMax - 1f, br.width + 2f, 2f), Texture2D.whiteTexture);
+            }
+            else
+            {
+                GUI.color = new Color(0.06f, 0.08f, 0.12f, 0.95f * alpha);
+                GUI.DrawTexture(br, badgeTex);
+                GUI.color = accent;
+                GUI.DrawTexture(br, ringTex);
+                badgeStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(11f * uiScale), 9, 18);
+                GUI.color = new Color(1f, 1f, 1f, alpha);
+                GUI.Label(br, cd.down ? "+" : cd.initial, badgeStyle);
+            }
+
+            float barX = br.xMax + 7f * uiScale;
+            float barW = r.xMax - barX - 8f * uiScale;
+            float barH = Mathf.Max(4f, 5f * uiScale);
+            Rect barBg = new Rect(barX, r.y + r.height - barH - 6f * uiScale, barW, barH);
+            GUI.color = new Color(1f, 1f, 1f, 0.14f * alpha);
+            GUI.DrawTexture(barBg, Texture2D.whiteTexture);
+            if (!cd.down && cd.aura >= 0)
+            {
+                float frac = Mathf.Clamp01(cd.aura / 100f);
+                GUI.color = cd.aura <= lowAuraThreshold ? new Color(1f, 0.42f, 0.32f, alpha) : accent;
+                GUI.DrawTexture(new Rect(barBg.x, barBg.y, barBg.width * frac, barH), Texture2D.whiteTexture);
+            }
+
+            smallStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(11f * uiScale), 9, 18);
+            GUI.color = cd.full ? new Color(1f, 0.88f, 0.38f, alpha) : new Color(0.95f, 0.97f, 1f, alpha);
+            tmpContent.text = cd.statusText ?? "";
+            GUI.Label(new Rect(barX, r.y + 3f * uiScale, barW, 18f * uiScale), tmpContent, smallStyle);
+        }
+        GUI.color = saved;
     }
 
     public void DrawPreview()

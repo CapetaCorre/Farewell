@@ -1,10 +1,14 @@
+<p align="center">
+  <img src="Marcas/Farewell-Ruby.png" alt="Farewell" width="460">
+</p>
+
 # Farewell — Mod para RWBY: Grimm Eclipse
 
 > **Codinome interno de testes:** `Farewell`
 
 Mod gráfico, de skins 3D, animações, modo foto e recursos cooperativos (até 4 jogadores) para **RWBY: Grimm Eclipse**.
 
-## Principais Recursos (v1.0.0)
+## Principais Recursos (v1.3.2)
 
 - **Menu Liquid Glass (`Insert`):** refração de vidro em tela inteira com modo A/B ao vivo, 3 layouts (*Dock VisionOS*, *Sidebar* e *Quick Bar*), 4 fontes do Windows (`Segoe UI`, `Bahnschrift`, `Cascadia`, `Corbel`) + padrão, 7 cores de destaque e aba dedicada **Config**.
 - **Skins 3D Reaproveitáveis nos 8 Personagens:** sistema de esqueleto proxy com 19 ossos normalizados, pré-cache em RAM zero-travada, crossfade suave com pulso de aura (`0.45s`), suporte a texturas multi-material, opção **Com Arma / Sem Arma da Skin Mod** (`model_no_weapon.obj`) e importador automatizado no Blender (`blender/import_glb_skin.py`).
@@ -19,10 +23,10 @@ Mod gráfico, de skins 3D, animações, modo foto e recursos cooperativos (até 
 
 - **gvkModAPI (GVK):** este mod depende do **gvkModAPI** instalado no seu *RWBY: Grimm Eclipse*. O GVK **não** acompanha este repositório — baixe e instale o GVK separadamente antes de copiar o **Farewell**.
 
-## Instalação (Release `v1.0.0`)
+## Instalação (Release `v1.3.2`)
 
 1. Instale o **gvkModAPI** no *RWBY: Grimm Eclipse*.
-2. Baixe `Farewell_v1.0.0.zip` na aba **Releases**.
+2. Baixe `Farewell_v1.3.2.zip` na aba **Releases**.
 3. Extraia `farewell.dll` e `LuzDaDupla.hlsl` dentro de:
    `...\SteamLibrary\steamapps\common\RWBY_GE\rwby-ge_Data\Plugins\`
 4. Abra o jogo e aperte **`Insert`** para abrir o menu (ou **`F4`** para alternar o visual e **`F12`** para o Modo Foto).

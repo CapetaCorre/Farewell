@@ -12,3 +12,17 @@ registro/
 *.zip
 *.log
 *.tmp
+
+# Arquivos internos, prompts e rascunhos
+Prompt-*.md
+Farewell-loader.md
+Farewell-UI-referencias.md
+Farewell-Encaixes-*.ini
+LEIA-ME.md
+Abrir Blender com MCP.cmd
+Labubu-*.png
+inspect.ps1
+marca.py
+marcas.py
+loader/
+Farewell.svg

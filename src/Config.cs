@@ -108,6 +108,11 @@ internal sealed class LuzConfig
     public bool RandomizerNoRepeat = true;
     public float RandomizerFadeSec = 0.45f;
     public bool RandomizerShowTimer = true;
+    public int RandomizerThemeFilter = 0; // 0=Todos, 1=Festival, 2=Angelical, 3=Combate
+    public bool RandomizerUseChallengeSeed = false;
+    public string RandomizerChallengeCode = "";
+    public bool AuraTransformEnabled = true;
+    public float AuraTransformIntensity = 1.0f;
     public KeyCode PhotoModeKey = KeyCode.F12;
     public bool DodgeTrailEnabled = true;
     public float DodgeTrailIntensity = 0.65f;
@@ -145,6 +150,8 @@ internal sealed class LuzConfig
         RandomizerMinSec = def.RandomizerMinSec; RandomizerMaxSec = def.RandomizerMaxSec;
         RandomizerIncludeOriginal = def.RandomizerIncludeOriginal; RandomizerIncludePlayableChars = def.RandomizerIncludePlayableChars;
         RandomizerNoRepeat = def.RandomizerNoRepeat; RandomizerFadeSec = def.RandomizerFadeSec; RandomizerShowTimer = def.RandomizerShowTimer;
+        RandomizerThemeFilter = def.RandomizerThemeFilter; RandomizerUseChallengeSeed = def.RandomizerUseChallengeSeed; RandomizerChallengeCode = def.RandomizerChallengeCode;
+        AuraTransformEnabled = def.AuraTransformEnabled; AuraTransformIntensity = def.AuraTransformIntensity;
         PhotoModeKey = def.PhotoModeKey; DodgeTrailEnabled = def.DodgeTrailEnabled;
         DodgeTrailIntensity = def.DodgeTrailIntensity; DodgeTrailDuration = def.DodgeTrailDuration; DodgeTrailGhosts = def.DodgeTrailGhosts;
     }
@@ -247,6 +254,11 @@ internal sealed class LuzConfig
                 "RandomizerNoRepeat=" + RandomizerNoRepeat,
                 "RandomizerFadeSec=" + RandomizerFadeSec.ToString("F2", inv),
                 "RandomizerShowTimer=" + RandomizerShowTimer,
+                "RandomizerThemeFilter=" + RandomizerThemeFilter,
+                "RandomizerUseChallengeSeed=" + RandomizerUseChallengeSeed,
+                "RandomizerChallengeCode=" + (RandomizerChallengeCode ?? ""),
+                "AuraTransformEnabled=" + AuraTransformEnabled,
+                "AuraTransformIntensity=" + AuraTransformIntensity.ToString("F2", inv),
                 "PhotoModeKey=" + PhotoModeKey,
                 "DodgeTrailEnabled=" + DodgeTrailEnabled,
                 "DodgeTrailIntensity=" + DodgeTrailIntensity.ToString("F2", inv),
@@ -364,6 +376,11 @@ internal sealed class LuzConfig
                     case "RandomizerNoRepeat": if (bool.TryParse(v, out b)) RandomizerNoRepeat = b; break;
                     case "RandomizerFadeSec": if (float.TryParse(v, NumberStyles.Float, inv, out f)) RandomizerFadeSec = Mathf.Clamp(f, 0.0f, 1.5f); break;
                     case "RandomizerShowTimer": if (bool.TryParse(v, out b)) RandomizerShowTimer = b; break;
+                    case "RandomizerThemeFilter": if (int.TryParse(v, out i)) RandomizerThemeFilter = Mathf.Clamp(i, 0, 3); break;
+                    case "RandomizerUseChallengeSeed": if (bool.TryParse(v, out b)) RandomizerUseChallengeSeed = b; break;
+                    case "RandomizerChallengeCode": RandomizerChallengeCode = v; break;
+                    case "AuraTransformEnabled": if (bool.TryParse(v, out b)) AuraTransformEnabled = b; break;
+                    case "AuraTransformIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) AuraTransformIntensity = Mathf.Clamp(f, 0.0f, 2.0f); break;
                     case "PhotoModeKey": try { PhotoModeKey = (KeyCode)Enum.Parse(typeof(KeyCode), v, true); } catch { } break;
                     case "DodgeTrailEnabled": if (bool.TryParse(v, out b)) DodgeTrailEnabled = b; break;
                     case "DodgeTrailIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DodgeTrailIntensity = Mathf.Clamp(f, 0.1f, 1.0f); break;

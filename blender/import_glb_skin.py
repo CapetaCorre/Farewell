@@ -98,27 +98,27 @@ CHARACTER_HEIGHTS = {
     "Any": 1.60,
 }
 
-# Common naming conventions across Mixamo, VRM, VRoid, UE4/UE5, Unity Humanoid, Rigify, Auto-Rig Pro, Biped
+# Common naming conventions across Mixamo, VRM, VRoid, MMD (Japanese), League of Legends, UE4/UE5, Unity Humanoid, Rigify
 SLOT_ALIASES = {
-    "pelvis": ["pelvis", "hips", "hip", "cog", "root_hips", "c_hips", "j_bip_c_hips"],
-    "spine": ["spine", "spine_01", "spine01", "abdomen", "waist", "j_bip_c_spine"],
-    "spine1": ["spine1", "spine2", "spine_02", "spine_03", "chest", "upperchest", "upper_chest", "thorax", "j_bip_c_chest", "j_bip_c_upperchest"],
-    "neck": ["neck", "neck_01", "neck01", "j_bip_c_neck"],
-    "head": ["head", "j_bip_c_head"],
-    "l clavicle": ["l clavicle", "shoulder l", "l shoulder", "leftshoulder", "clavicle l", "l_clavicle", "clavicle_l", "j_bip_l_shoulder"],
-    "l upperarm": ["l upperarm", "upperarm l", "upper_arm l", "l_upperarm", "upperarm_l", "leftarm", "leftupperarm", "arm l", "l arm", "j_bip_l_upperarm"],
-    "l forearm": ["l forearm", "forearm l", "lowerarm l", "lower_arm l", "l_forearm", "forearm_l", "lowerarm_l", "leftforearm", "leftlowerarm", "j_bip_l_lowerarm"],
-    "l hand": ["l hand", "hand l", "l_hand", "hand_l", "lefthand", "wrist l", "l wrist", "j_bip_l_hand"],
-    "r clavicle": ["r clavicle", "shoulder r", "r shoulder", "rightshoulder", "clavicle r", "r_clavicle", "clavicle_r", "j_bip_r_shoulder"],
-    "r upperarm": ["r upperarm", "upperarm r", "upper_arm r", "r_upperarm", "upperarm_r", "rightarm", "rightupperarm", "arm r", "r arm", "j_bip_r_upperarm"],
-    "r forearm": ["r forearm", "forearm r", "lowerarm r", "lower_arm r", "r_forearm", "forearm_r", "lowerarm_r", "rightforearm", "rightlowerarm", "j_bip_r_lowerarm"],
-    "r hand": ["r hand", "hand r", "r_hand", "hand_r", "righthand", "wrist r", "r wrist", "j_bip_r_hand"],
-    "l thigh": ["l thigh", "thigh l", "upleg l", "upperleg l", "upper_leg l", "thigh_l", "l_thigh", "leftupleg", "leftupperleg", "leftthigh", "leg l", "j_bip_l_upperleg"],
-    "l calf": ["l calf", "calf l", "shin l", "lowerleg l", "lower_leg l", "calf_l", "shin_l", "leftleg", "leftlowerleg", "leftcalf", "knee l", "j_bip_l_lowerleg"],
-    "l foot": ["l foot", "foot l", "foot_l", "l_foot", "leftfoot", "ankle l", "j_bip_l_foot"],
-    "r thigh": ["r thigh", "thigh r", "upleg r", "upperleg r", "upper_leg r", "thigh_r", "r_thigh", "rightupleg", "rightupperleg", "rightthigh", "leg r", "j_bip_r_upperleg"],
-    "r calf": ["r calf", "calf r", "shin r", "lowerleg r", "lower_leg r", "calf_r", "shin_r", "rightleg", "rightlowerleg", "rightcalf", "knee r", "j_bip_r_lowerleg"],
-    "r foot": ["r foot", "foot r", "foot_r", "r_foot", "rightfoot", "ankle r", "j_bip_r_foot"],
+    "pelvis": ["pelvis", "hips", "hip", "cog", "root_hips", "c_hips", "j_bip_c_hips", "下半身"],
+    "spine": ["spine", "spine_01", "spine01", "abdomen", "waist", "j_bip_c_spine", "上半身"],
+    "spine1": ["spine1", "spine2", "spine3", "spine_02", "spine_03", "chest", "upperchest", "upper_chest", "thorax", "j_bip_c_chest", "j_bip_c_upperchest", "上半身2"],
+    "neck": ["neck", "neck_01", "neck01", "j_bip_c_neck", "首"],
+    "head": ["head", "j_bip_c_head", "頭"],
+    "l clavicle": ["l clavicle", "shoulder l", "l shoulder", "leftshoulder", "clavicle l", "l_clavicle", "clavicle_l", "j_bip_l_shoulder", "左肩"],
+    "l upperarm": ["l upperarm", "upperarm l", "upper_arm l", "l_upperarm", "upperarm_l", "leftarm", "leftupperarm", "arm l", "l arm", "j_bip_l_upperarm", "左腕"],
+    "l forearm": ["l forearm", "forearm l", "lowerarm l", "lower_arm l", "l_forearm", "forearm_l", "lowerarm_l", "leftforearm", "leftlowerarm", "l elbow", "elbow l", "leftelbow", "j_bip_l_lowerarm", "左ひじ"],
+    "l hand": ["l hand", "hand l", "l_hand", "hand_l", "lefthand", "wrist l", "l wrist", "j_bip_l_hand", "左手首"],
+    "r clavicle": ["r clavicle", "shoulder r", "r shoulder", "rightshoulder", "clavicle r", "r_clavicle", "clavicle_r", "j_bip_r_shoulder", "右肩"],
+    "r upperarm": ["r upperarm", "upperarm r", "upper_arm r", "r_upperarm", "upperarm_r", "rightarm", "rightupperarm", "arm r", "r arm", "j_bip_r_upperarm", "右腕"],
+    "r forearm": ["r forearm", "forearm r", "lowerarm r", "lower_arm r", "r_forearm", "forearm_r", "lowerarm_r", "rightforearm", "rightlowerarm", "r elbow", "elbow r", "rightelbow", "j_bip_r_lowerarm", "右ひじ"],
+    "r hand": ["r hand", "hand r", "r_hand", "hand_r", "righthand", "wrist r", "r wrist", "j_bip_r_hand", "右手首"],
+    "l thigh": ["l thigh", "thigh l", "upleg l", "upperleg l", "upper_leg l", "thigh_l", "l_thigh", "leftupleg", "leftupperleg", "leftthigh", "leg l", "l hip", "hip l", "lefthip", "j_bip_l_upperleg", "左足"],
+    "l calf": ["l calf", "calf l", "shin l", "lowerleg l", "lower_leg l", "calf_l", "shin_l", "leftleg", "leftlowerleg", "leftcalf", "knee l", "l knee", "l kneeupper", "kneeupper l", "j_bip_l_lowerleg", "左ひざ"],
+    "l foot": ["l foot", "foot l", "foot_l", "l_foot", "leftfoot", "ankle l", "j_bip_l_foot", "左足首"],
+    "r thigh": ["r thigh", "thigh r", "upleg r", "upperleg r", "upper_leg r", "thigh_r", "r_thigh", "rightupleg", "rightupperleg", "rightthigh", "leg r", "r hip", "hip r", "righthip", "j_bip_r_upperleg", "右足"],
+    "r calf": ["r calf", "calf r", "shin r", "lowerleg r", "lower_leg r", "calf_r", "shin_r", "rightleg", "rightlowerleg", "rightcalf", "knee r", "r knee", "r kneeupper", "kneeupper r", "j_bip_r_lowerleg", "右ひざ"],
+    "r foot": ["r foot", "foot r", "foot_r", "r_foot", "rightfoot", "ankle r", "j_bip_r_foot", "右足首"],
 }
 
 
@@ -136,6 +136,9 @@ def normalize_token(raw):
     s = raw.strip()
     if ":" in s:
         s = s.split(":")[-1]  # strip mixamorig: prefix
+    # Strip Sketchfab numeric bone suffixes like Hips_01, LeftShoulder_015 (while keeping Spine1/Spine2)
+    s = re.sub(r"_0\d+$", "", s)
+    s = re.sub(r"_(\d{2,})$", "", s)
     s = re.sub(r"[\s_.\-]+", " ", s).strip().lower()
     return s
 
@@ -143,13 +146,21 @@ def normalize_token(raw):
 def detect_bone_slot(bone_name):
     """Detects which of the 19 canonical humanoid slots a bone name belongs to (or None)."""
     raw_low = bone_name.lower()
-    if any(skip in raw_low for skip in ("twist", "nub", "roll", "ik", "pole", "target", "skirt", "hair", "ribbon", "sash", "cape", "weapon")):
+    if any(skip in raw_low for skip in ("twist", "nub", "roll", "ik", "ｉｋ", "pole", "target", "skirt", "hair", "ribbon", "sash", "cape", "weapon", "buffbone", "pad", "捩")):
         return None
-    norm = normalize_token(bone_name)
-    norm_camel = normalize_token(re.sub(r"([a-z])([A-Z])", r"\1 \2", bone_name))
-    raw_compact = re.sub(r"[\s_.\-:]+", "", raw_low)
+    stripped = re.sub(r"_0\d+$", "", bone_name.strip())
+    stripped = re.sub(r"_(\d{2,})$", "", stripped)
+    norm = normalize_token(stripped)
+    norm_camel = normalize_token(re.sub(r"([a-z])([A-Z])", r"\1 \2", stripped))
+    raw_compact = re.sub(r"[\s_.\-:]+", "", stripped.lower())
     if raw_compact.startswith("mixamorig"):
         raw_compact = raw_compact[len("mixamorig"):]
+
+    # Prevent 'l hip' / 'r hip' from matching 'pelvis' via endswith(' hip')
+    if norm in ("l hip", "hip l", "left hip", "lefthip"):
+        return "l thigh"
+    if norm in ("r hip", "hip r", "right hip", "righthip"):
+        return "r thigh"
 
     # Exact / suffix match on RWBY & standard aliases
     for slot, aliases in SLOT_ALIASES.items():
@@ -197,7 +208,17 @@ def load_input_model(input_path):
 
 def collect_target_meshes_and_armature(mesh_filter="", armature_filter="", is_blend=False):
     armatures = [o for o in bpy.data.objects if o.type == "ARMATURE"]
-    meshes = [o for o in bpy.data.objects if o.type == "MESH" and len(o.data.vertices) > 0]
+    meshes = []
+    for o in bpy.data.objects:
+        if o.type != "MESH" or len(o.data.vertices) == 0:
+            continue
+        # Ignore Blender glTF bone-custom-shape helper meshes (e.g. 'Icosphere' inside 'glTF_not_exported')
+        col_names = [c.name.lower() for c in getattr(o, "users_collection", ())]
+        if any("gltf_not_exported" in cn for cn in col_names):
+            continue
+        if o.name.startswith("Icosphere") and len(o.material_slots) == 0 and len(o.vertex_groups) == 0:
+            continue
+        meshes.append(o)
 
     if armature_filter:
         armatures = [a for a in armatures if a.name == armature_filter or armature_filter.lower() in a.name.lower()]
@@ -243,8 +264,16 @@ def compute_world_bounds(meshes):
 
 
 def clean_mat_filename(name):
-    s = re.sub(r"[^A-Za-z0-9_]+", "_", (name or "Mat").strip()).strip("_")
-    return s or "Mat"
+    raw = (name or "Mat").strip()
+    ascii_part = re.sub(r"[^A-Za-z0-9_]+", "_", raw).strip("_")
+    # If the name contains non-ASCII characters (e.g. Japanese MMD material names), append deterministic short hex hash so they never collide on 'Mat'!
+    if any(ord(ch) > 127 for ch in raw) or not ascii_part:
+        h = 2166136261
+        for b in raw.encode("utf-8"):
+            h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+        prefix = ascii_part if ascii_part else "Mat"
+        return f"{prefix}_{h:06x}"
+    return ascii_part
 
 
 def save_image_capped(img, out_path, max_dim=2048):
@@ -261,8 +290,25 @@ def save_image_capped(img, out_path, max_dim=2048):
         bpy.data.images.remove(img_copy)
 
 
+def save_solid_color_png(rgba, out_path):
+    img_tmp = bpy.data.images.new("_SolidTmp", width=16, height=16, alpha=True)
+    try:
+        r, g, b, a = float(rgba[0]), float(rgba[1]), float(rgba[2]), float(rgba[3]) if len(rgba) > 3 else 1.0
+        # Convert linear Principled BSDF Base Color to sRGB so PNG matches glTF appearance!
+        def lin_to_srgb(c):
+            c = max(0.0, min(1.0, c))
+            return 12.92 * c if c <= 0.0031308 else 1.055 * (c ** (1.0 / 2.4)) - 0.055
+        sr, sg, sb = lin_to_srgb(r), lin_to_srgb(g), lin_to_srgb(b)
+        img_tmp.pixels[:] = [sr, sg, sb, a] * (16 * 16)
+        img_tmp.filepath_raw = out_path
+        img_tmp.file_format = "PNG"
+        img_tmp.save()
+    finally:
+        bpy.data.images.remove(img_tmp)
+
+
 def extract_or_bake_main_texture(meshes, out_dir, max_tex_dim=2048):
-    """Extracts all per-material albedo PNG textures (capped at max_tex_dim) plus skin.png fallback."""
+    """Extracts all per-material albedo PNG textures (including solid-color swatches for untextured materials) plus skin.png fallback."""
     best_img = None
     exported_mats = []
     seen_names = set()
@@ -273,28 +319,37 @@ def extract_or_bake_main_texture(meshes, out_dir, max_tex_dim=2048):
             if not mat or not getattr(mat, "node_tree", None):
                 continue
             mat_img = None
+            solid_rgba = None
             for node in mat.node_tree.nodes:
-                if node.type == "BSDF_PRINCIPLED":
-                    bc = node.inputs.get("Base Color")
-                    if bc and bc.is_linked:
-                        from_node = bc.links[0].from_node
-                        if from_node.type == "TEX_IMAGE" and from_node.image:
-                            mat_img = from_node.image
-                            break
+                if node.type in ("BSDF_PRINCIPLED", "EMISSION"):
+                    bc = node.inputs.get("Base Color") or node.inputs.get("Color")
+                    if bc:
+                        if bc.is_linked:
+                            from_node = bc.links[0].from_node
+                            if from_node.type == "TEX_IMAGE" and from_node.image:
+                                mat_img = from_node.image
+                                break
+                        elif solid_rgba is None:
+                            solid_rgba = tuple(bc.default_value)
             if not mat_img:
                 for node in mat.node_tree.nodes:
                     if node.type == "TEX_IMAGE" and node.image:
                         mat_img = node.image
                         break
+            cname = clean_mat_filename(mat.name)
             if mat_img and mat_img.size[0] > 0:
                 if best_img is None:
                     best_img = mat_img
-                cname = clean_mat_filename(mat.name)
                 if cname not in seen_names:
                     seen_names.add(cname)
                     mat_png = os.path.join(out_dir, cname + ".png")
                     save_image_capped(mat_img, mat_png, max_tex_dim)
                     exported_mats.append(cname + ".png")
+            elif solid_rgba is not None and cname not in seen_names:
+                seen_names.add(cname)
+                mat_png = os.path.join(out_dir, cname + ".png")
+                save_solid_color_png(solid_rgba, mat_png)
+                exported_mats.append(cname + ".png")
 
     if not best_img:
         for img in bpy.data.images:
@@ -311,8 +366,310 @@ def extract_or_bake_main_texture(meshes, out_dir, max_tex_dim=2048):
     return skin_png, None
 
 
-def render_three_quarter_preview(mesh_obj, out_dir):
-    """Renders a clean 256x256 full-body 3/4 portrait for preview.png directly in Blender."""
+def strip_excluded_materials(mesh_obj, exclude_csv):
+    if not exclude_csv:
+        return
+    excl = {t.strip().lower() for t in exclude_csv.split(",") if t.strip()}
+    if not excl:
+        return
+    bad_slots = set()
+    for si, slot in enumerate(mesh_obj.material_slots):
+        mname = (slot.material.name if slot and slot.material else "").strip().lower()
+        if mname in excl or any(e in mname for e in excl):
+            bad_slots.add(si)
+    if not bad_slots:
+        return
+    bm = bmesh.new()
+    bm.from_mesh(mesh_obj.data)
+    del_faces = [f for f in bm.faces if f.material_index in bad_slots]
+    if del_faces:
+        bmesh.ops.delete(bm, geom=del_faces, context="FACES")
+        loose_verts = [v for v in bm.verts if not v.link_faces]
+        if loose_verts:
+            bmesh.ops.delete(bm, geom=loose_verts, context="VERTS")
+        bm.to_mesh(mesh_obj.data)
+        mesh_obj.data.update()
+        print(f"[RWBY/Skin] Stripped {len(del_faces)} faces from excluded materials: {sorted(excl)}")
+    bm.free()
+
+
+def _dist_point_segment(p, a, b):
+    ab = b - a
+    l2 = ab.length_squared
+    if l2 < 1e-10:
+        return (p - a).length, 0.0
+    t = max(0.0, min(1.0, (p - a).dot(ab) / l2))
+    return (p - (a + ab * t)).length, t
+
+
+def sanitize_arm_weights_for_preview(mesh_obj, export_bones, weight_rows):
+    """Move arm-chain weight of vertices far from the arm capsule to the torso (spine1/clavicle parent)."""
+    slot_to_idx = {b["slot"]: i for i, b in enumerate(export_bones) if b.get("slot")}
+    torso_idx = slot_to_idx.get("spine1", slot_to_idx.get("spine", 0))
+    chains = []
+    for side in ("l", "r"):
+        ids = [slot_to_idx.get(side + " " + s) for s in ("upperarm", "forearm", "hand")]
+        if any(i is None for i in ids):
+            continue
+        pts = [Vector(export_bones[i]["head"]) for i in ids]
+        hand_t = Vector(export_bones[ids[2]]["tail"])
+        hand_dir = (pts[2] - pts[1])
+        if hand_dir.length > 1e-4:
+            hand_t = pts[2] + hand_dir.normalized() * max(0.08, (hand_t - pts[2]).length)
+        pts.append(hand_t)
+        upper_len = max(0.05, (pts[1] - pts[0]).length)
+        chains.append((set(ids), pts, upper_len))
+    if not chains:
+        return weight_rows
+
+    mw = mesh_obj.matrix_world
+    verts = mesh_obj.data.vertices
+
+    def chain_dist(p, pts):
+        best, best_seg, best_t = 1e9, 0, 0.0
+        for s in range(3):
+            d, t = _dist_point_segment(p, pts[s], pts[s + 1])
+            if d < best:
+                best, best_seg, best_t = d, s, t
+        return best, (best_seg + best_t) / 3.0
+
+    # Espessura real do braco (mascotes fofinhos tipo Labubu tem braco grosso): p80 da distancia
+    # dos vertices quase 100% presos ao braco
+    thickness = []
+    for ids, pts, ul in chains:
+        ds = []
+        for vi, row in enumerate(weight_rows):
+            if sum(w for bi, w in row if bi in ids) >= 0.9:
+                ds.append(chain_dist(mw @ verts[vi].co, pts)[0])
+        ds.sort()
+        thickness.append(ds[int(len(ds) * 0.8)] if ds else 0.0)
+
+    out = []
+    moved = 0
+    for vi, row in enumerate(weight_rows):
+        arm_w = 0.0
+        chain = None
+        ci = -1
+        for bi, w in row:
+            for k, c in enumerate(chains):
+                if bi in c[0]:
+                    arm_w += w
+                    chain = c
+                    ci = k
+        if arm_w <= 1e-4 or chain is None:
+            out.append(row)
+            continue
+        ids, pts, ul = chain
+        p = mw @ verts[vi].co
+        best, prog = chain_dist(p, pts)
+        # Raio da capsula cresce do ombro (0.42*braco) ate o punho/manga larga (0.80*braco),
+        # nunca menor que 1.6x a espessura medida do proprio braco
+        radius = max(ul * (0.42 + 0.38 * min(1.0, prog * 1.6)), thickness[ci] * 1.6)
+        if best <= radius:
+            out.append(row)
+            continue
+        moved += 1
+        new_row = []
+        torso_acc = 0.0
+        for bi, w in row:
+            if bi in ids:
+                torso_acc += w
+            else:
+                new_row.append((bi, w))
+        merged = False
+        for k, (bi, w) in enumerate(new_row):
+            if bi == torso_idx:
+                new_row[k] = (bi, w + torso_acc)
+                merged = True
+        if not merged:
+            new_row.append((torso_idx, torso_acc))
+        out.append(new_row)
+    print(f"[RWBY/Skin] preview weight sanitize: {moved} vertices detached from arm chain")
+    return out
+
+
+def build_posed_preview_copy(mesh_obj, export_bones, weight_rows, skin_id=""):
+    """
+    Creates a temporary posed duplicate of mesh_obj ONLY for rendering preview.png (never modifies exported model.obj!).
+    Brings arms down naturally from T-pose/A-pose and applies a clean, anatomical hero portrait pose per character.
+    """
+    if not export_bones or not weight_rows or len(weight_rows) != len(mesh_obj.data.vertices):
+        return None, None
+
+    arm_data = bpy.data.armatures.new("_PrevPoseArmData")
+    arm_obj = bpy.data.objects.new("_PrevPoseArm", arm_data)
+    bpy.context.collection.objects.link(arm_obj)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    ebs = []
+    for b in export_bones:
+        eb = arm_data.edit_bones.new(b["name"])
+        eb.head = Vector(b["head"])
+        t = Vector(b["tail"])
+        eb.tail = t if (t - eb.head).length > 0.005 else eb.head + Vector((0, 0, 0.05))
+        ebs.append(eb)
+    for i, b in enumerate(export_bones):
+        p = b["parent_idx"]
+        if 0 <= p < len(ebs):
+            ebs[i].parent = ebs[p]
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.context.view_layer.update()
+
+    dup_mesh = mesh_obj.data.copy()
+    dup_obj = bpy.data.objects.new("_PrevPoseMesh", dup_mesh)
+    dup_obj.matrix_world = mesh_obj.matrix_world.copy()
+    bpy.context.collection.objects.link(dup_obj)
+    dup_obj.vertex_groups.clear()
+    vgs = [dup_obj.vertex_groups.new(name=b["name"]) for b in export_bones]
+    # Preview-only: weights auto-gerados por proximidade costumam prender cabelo (twin tails), golas e saia
+    # nos ossos do braco. Ao abaixar o braco da T/A-pose isso arremessa o cabelo pra cima e afunda o ombro
+    # no tronco. Aqui so o duplicado do preview e sanitizado (model.obj/weights.txt exportados nao mudam).
+    weight_rows = sanitize_arm_weights_for_preview(mesh_obj, export_bones, weight_rows)
+    for vi, row in enumerate(weight_rows):
+        for bi, w in row:
+            if w > 1e-4 and 0 <= bi < len(vgs):
+                vgs[bi].add([vi], w, "REPLACE")
+    mod = dup_obj.modifiers.new("_PrevArmMod", "ARMATURE")
+    mod.object = arm_obj
+
+    sid = (skin_id or "").lower()
+    slot_to_idx = {b["slot"]: i for i, b in enumerate(export_bones)}
+
+    def arm_vec(slot_name):
+        idx = slot_to_idx.get(slot_name)
+        if idx is None:
+            return Vector((1, 0, 0)), 1.0
+        b = export_bones[idx]
+        # Prefer vector to child bone head if available
+        child_idx = next((ci for ci, cb in enumerate(export_bones) if cb["parent_idx"] == idx), None)
+        t = Vector(export_bones[child_idx]["head"]) if child_idx is not None else Vector(b["tail"])
+        h = Vector(b["head"])
+        d = t - h
+        sx = 1.0 if (h.x + t.x) >= 0.0 else -1.0
+        return (d.normalized() if d.length > 1e-4 else Vector((sx, 0, 0))), sx
+
+    def dir_tgt(sx, out_x, fwd_y, up_z):
+        # Note: -Y is character front in Blender glTF space, +Z is UP, sx is outward side (+1 or -1)
+        return Vector((sx * out_x, -fwd_y, up_z)).normalized()
+
+    # Exact target limb directions in world space: (slot -> target_direction_vector) + torso/head subtle Euler
+    limb_targets = {}
+    euler_deltas = {}
+
+    _, l_sx = arm_vec("l upperarm")
+    _, r_sx = arm_vec("r upperarm")
+
+    if "miku" in sid:
+        # Idol stage pose: one arm relaxed down by skirt, other arm bent up in cute stage wave, gentle head tilt!
+        euler_deltas = {
+            "spine1": (-2.0, -2.0, 6.0),
+            "head":   (3.0, 5.5, -7.0),
+            "l thigh": (-4.0, 0.0, 3.0),
+            "l calf":  (9.0, 0.0, 0.0),
+        }
+        limb_targets = {
+            "r upperarm": dir_tgt(r_sx, 0.34, 0.05, -0.94),
+            "r forearm":  dir_tgt(r_sx, 0.22, 0.22, -0.95),
+            "l upperarm": dir_tgt(l_sx, 0.55, 0.22, -0.80),
+            "l forearm":  dir_tgt(l_sx, 0.25, 0.58,  0.77),  # cute raised idol wave!
+        }
+    elif "teto" in sid:
+        # Synth idol pose: right hand on hip, left arm relaxed playful gesture, lively twin-drill head tilt!
+        euler_deltas = {
+            "pelvis": (0.0, 3.0, -5.0),
+            "spine1": (-2.5, -3.0, 7.0),
+            "head":   (2.0, -6.5, -8.0),
+            "r thigh": (-5.0, 0.0, -3.0),
+            "r calf":  (10.0, 0.0, 0.0),
+        }
+        limb_targets = {
+            "r upperarm": dir_tgt(r_sx, 0.56, 0.12, -0.82),
+            "r forearm":  dir_tgt(r_sx, 0.44, 0.28, -0.85),
+            "l upperarm": dir_tgt(l_sx, 0.52, 0.16, -0.84),
+            "l forearm":  dir_tgt(l_sx, 0.38, 0.38, -0.84),
+        }
+    elif "riven" in sid:
+        # Dawnbringer warrior guard: confident angled torso, right weapon arm poised, left off-hand in guard
+        euler_deltas = {
+            "spine":  (4.0, 0.0, -10.0),
+            "spine1": (3.5, 0.0, -10.0),
+            "head":   (-2.5, 0.0, 13.0),
+            "l thigh": (-8.0, 0.0, 6.0),
+            "l calf":  (12.0, 0.0, 0.0),
+        }
+        limb_targets = {
+            "r upperarm": dir_tgt(r_sx, 0.45, 0.15, -0.88),
+            "r forearm":  dir_tgt(r_sx, 0.32, 0.52, -0.79),
+            "l upperarm": dir_tgt(l_sx, 0.48, 0.28, -0.83),
+            "l forearm":  dir_tgt(l_sx, 0.10, 0.78, -0.61),
+        }
+    elif "labubu" in sid:
+        # Front-facing playful mascot: arms relaxed down/forward from T-pose, curious head tilt!
+        euler_deltas = {
+            "spine1": (-2.0, 2.0, 5.0),
+            "head":   (-2.0, 9.0, -5.0),
+        }
+        limb_targets = {
+            "r upperarm": dir_tgt(r_sx, 0.58, 0.18, -0.79),
+            "r forearm":  dir_tgt(r_sx, 0.42, 0.45, -0.79),
+            "l upperarm": dir_tgt(l_sx, 0.65, 0.25, -0.72),
+            "l forearm":  dir_tgt(l_sx, 0.45, 0.58,  0.68),  # friendly mascot wave!
+        }
+    else:
+        euler_deltas = {
+            "spine1": (-2.0, 0.0, 5.0),
+            "head":   (1.5, 3.0, -5.0),
+        }
+        limb_targets = {
+            "r upperarm": dir_tgt(r_sx, 0.36, 0.10, -0.93),
+            "r forearm":  dir_tgt(r_sx, 0.25, 0.35, -0.90),
+            "l upperarm": dir_tgt(l_sx, 0.38, 0.14, -0.91),
+            "l forearm":  dir_tgt(l_sx, 0.22, 0.42, -0.88),
+        }
+
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="POSE")
+    world_cur_rots = {}
+    rest_dirs = {b["slot"]: arm_vec(b["slot"])[0] for b in export_bones}
+
+    for i, b in enumerate(export_bones):
+        pb = arm_obj.pose.bones.get(b["name"])
+        if not pb:
+            continue
+        b_rest_w = pb.bone.matrix_local.to_quaternion()
+        p_idx = b["parent_idx"]
+        if 0 <= p_idx < len(export_bones) and p_idx in world_cur_rots:
+            p_pb = arm_obj.pose.bones.get(export_bones[p_idx]["name"])
+            p_rest_w = p_pb.bone.matrix_local.to_quaternion()
+            inherited_delta = world_cur_rots[p_idx] @ p_rest_w.inverted()
+        else:
+            inherited_delta = Quaternion((1.0, 0.0, 0.0, 0.0))
+
+        unposed_w = (inherited_delta @ b_rest_w).normalized()
+        slot = b["slot"]
+        if slot in limb_targets:
+            cur_dir = (inherited_delta @ rest_dirs[slot]).normalized()
+            q_aim = cur_dir.rotation_difference(limb_targets[slot])
+            desired_w = (q_aim @ unposed_w).normalized()
+        elif slot in euler_deltas:
+            rx, ry, rz = euler_deltas[slot]
+            local_q_world = Euler((math.radians(rx), math.radians(ry), math.radians(rz)), "XYZ").to_quaternion()
+            desired_w = (local_q_world @ unposed_w).normalized()
+        else:
+            desired_w = unposed_w
+
+        world_cur_rots[i] = desired_w
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = (unposed_w.inverted() @ desired_w).normalized()
+
+    bpy.ops.object.mode_set(mode="OBJECT")
+    arm_obj.hide_render = True
+    bpy.context.view_layer.update()
+    return dup_obj, arm_obj
+
+
+def render_three_quarter_preview(mesh_obj, out_dir, export_bones=None, weight_rows=None, skin_id=""):
+    """Renders a clean 512x512 full-body posed 3/4 portrait for preview.png directly in Blender."""
     thumb_png = os.path.join(out_dir, "preview.png")
     scene = bpy.context.scene
     for eng in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE", "BLENDER_WORKBENCH"):
@@ -321,8 +678,8 @@ def render_three_quarter_preview(mesh_obj, out_dir):
             break
         except Exception:
             pass
-    scene.render.resolution_x = 256
-    scene.render.resolution_y = 256
+    scene.render.resolution_x = 512
+    scene.render.resolution_y = 512
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
 
@@ -330,27 +687,38 @@ def render_three_quarter_preview(mesh_obj, out_dir):
     scene.world = world
     bg = world.node_tree.nodes.get("Background")
     if bg:
-        bg.inputs[0].default_value = (0.05, 0.065, 0.11, 1.0)
+        bg.inputs[0].default_value = (0.045, 0.058, 0.095, 1.0)
         bg.inputs[1].default_value = 0.85
 
-    min_b, max_b = compute_world_bounds([mesh_obj])
+    posed_obj, posed_arm = build_posed_preview_copy(mesh_obj, export_bones, weight_rows, skin_id=skin_id)
+    render_target = posed_obj if posed_obj is not None else mesh_obj
+
+    deps = bpy.context.evaluated_depsgraph_get()
+    eval_obj = render_target.evaluated_get(deps)
+    eval_mesh = eval_obj.to_mesh()
+    xs = [(eval_obj.matrix_world @ v.co).x for v in eval_mesh.vertices]
+    ys = [(eval_obj.matrix_world @ v.co).y for v in eval_mesh.vertices]
+    zs = [(eval_obj.matrix_world @ v.co).z for v in eval_mesh.vertices]
+    eval_obj.to_mesh_clear()
+    min_b = Vector((min(xs), min(ys), min(zs)))
+    max_b = Vector((max(xs), max(ys), max(zs)))
     center = (min_b + max_b) * 0.5
     span = max(0.8, max(max_b.x - min_b.x, max_b.y - min_b.y, max_b.z - min_b.z))
 
     cam_data = bpy.data.cameras.new("_PreviewCam")
-    cam_data.lens = 48
+    cam_data.lens = 54
     cam_obj = bpy.data.objects.new("_PreviewCam", cam_data)
     bpy.context.collection.objects.link(cam_obj)
-    cam_pos = center + Vector((span * 0.42, -span * 1.85, span * 0.12))
+    cam_pos = center + Vector((span * 0.24, -span * 1.98, span * 0.08))
     cam_obj.location = cam_pos
     cam_obj.rotation_euler = (center - cam_pos).normalized().to_track_quat("-Z", "Y").to_euler()
     scene.camera = cam_obj
 
     created_lights = []
     for lname, loc, energy, col in (
-        ("_Key", center + Vector((2.0, -2.5, 2.2)), 260, (1.0, 0.98, 0.95)),
-        ("_Fill", center + Vector((-2.2, -1.8, 1.2)), 130, (0.80, 0.88, 1.0)),
-        ("_Rim", center + Vector((0.0, 2.2, 2.0)), 220, (0.90, 0.95, 1.0)),
+        ("_Key", center + Vector((1.8, -2.6, 2.2)), 270, (1.0, 0.98, 0.95)),
+        ("_Fill", center + Vector((-2.2, -1.9, 1.2)), 145, (0.80, 0.88, 1.0)),
+        ("_Rim", center + Vector((-0.6, 2.2, 2.0)), 240, (0.90, 0.95, 1.0)),
     ):
         ld = bpy.data.lights.new(lname, type="AREA")
         ld.energy = energy; ld.color = col; ld.size = 2.0
@@ -360,19 +728,30 @@ def render_three_quarter_preview(mesh_obj, out_dir):
         lo.rotation_euler = (center - loc).normalized().to_track_quat("-Z", "Y").to_euler()
         created_lights.append(lo)
 
-    # Hide any armature so only the character mesh renders
-    hidden_arms = []
-    for o in bpy.context.scene.objects:
-        if o.type == "ARMATURE" and not o.hide_render:
+    allowed_objs = {render_target, cam_obj} | set(created_lights)
+    prev_hide_render = []
+    for o in bpy.data.objects:
+        if o not in allowed_objs:
+            prev_hide_render.append((o, o.hide_render))
             o.hide_render = True
-            hidden_arms.append(o)
 
     try:
         scene.render.filepath = thumb_png
         bpy.ops.render.render(write_still=True)
     finally:
-        for o in hidden_arms:
-            o.hide_render = False
+        for o, was_hidden in prev_hide_render:
+            try:
+                o.hide_render = was_hidden
+            except Exception:
+                pass
+        if posed_obj is not None:
+            m_tmp = posed_obj.data
+            bpy.data.objects.remove(posed_obj, do_unlink=True)
+            bpy.data.meshes.remove(m_tmp)
+        if posed_arm is not None:
+            a_tmp = posed_arm.data
+            bpy.data.objects.remove(posed_arm, do_unlink=True)
+            bpy.data.armatures.remove(a_tmp)
         bpy.data.objects.remove(cam_obj, do_unlink=True)
         for lo in created_lights:
             bpy.data.objects.remove(lo, do_unlink=True)
@@ -451,37 +830,91 @@ def transform_point_like_mesh(pt, transform_info):
     return v
 
 
-def build_reference_19_armature(character, prefab_path=None):
-    """Builds a clean 19-bone reference armature in Blender space (from prefab if available, else fallback table)."""
+def dist_point_to_segment(p, a, b):
+    ab = b - a
+    len_sq = ab.length_squared
+    if len_sq < 1e-8:
+        return (p - a).length
+    t = max(0.0, min(1.0, (p - a).dot(ab) / len_sq))
+    return (p - (a + ab * t)).length
+
+
+def build_reference_19_armature(character, prefab_path=None, fit_mesh=None):
+    """Builds a guaranteed-upright 19-bone reference armature in Blender space (+Z up), fitted to fit_mesh silhouette when provided."""
     prefix = "Bip001" if character == "Ruby" else character
     slot_heads_tails = dict(FALLBACK_WEISS_BONES_BLENDER)
 
-    if prefab_path and os.path.isfile(prefab_path):
-        try:
-            script_dir = os.path.dirname(os.path.abspath(__file__))
-            if script_dir not in sys.path:
-                sys.path.insert(0, script_dir)
-            import import_weiss_anim as anim_mod
-            tmp_arm = anim_mod.build_character_armature(prefab_path, armature_name="_TmpPrefabArm", anim_path=None)
-            for b in tmp_arm.data.bones:
-                slot = detect_bone_slot(b.name)
-                if slot:
-                    hw = tmp_arm.matrix_world @ b.head_local
-                    tw = tmp_arm.matrix_world @ b.tail_local
-                    slot_heads_tails[slot] = ((hw.x, hw.y, hw.z), (tw.x, tw.y, tw.z))
-            bpy.data.objects.remove(tmp_arm, do_unlink=True)
-        except Exception as ex:
-            print(f"[RWBY/Skin] Prefab parse warning ({ex}); using built-in reference skeleton.")
-    else:
-        # Scale fallback Weiss 1.60m proportions to target character height
-        target_h = CHARACTER_HEIGHTS.get(character, 1.60)
-        ratio = target_h / 1.60
-        if abs(ratio - 1.0) > 1e-4:
-            for k, (h, t) in list(slot_heads_tails.items()):
-                slot_heads_tails[k] = (
-                    (h[0] * ratio, h[1] * ratio, h[2] * ratio),
-                    (t[0] * ratio, t[1] * ratio, t[2] * ratio),
-                )
+    target_h = CHARACTER_HEIGHTS.get(character, 1.60)
+    if fit_mesh is not None and len(fit_mesh.data.vertices) > 20:
+        zs_all = [v.co.z for v in fit_mesh.data.vertices]
+        mesh_h = max(0.4, max(zs_all) - min(zs_all))
+        target_h = mesh_h
+
+    ratio = target_h / 1.60
+    if abs(ratio - 1.0) > 1e-4:
+        for k, (h, t) in list(slot_heads_tails.items()):
+            slot_heads_tails[k] = (
+                (h[0] * ratio, h[1] * ratio, h[2] * ratio),
+                (t[0] * ratio, t[1] * ratio, t[2] * ratio),
+            )
+
+    # Auto-fit arm & leg bones to actual unrigged mesh silhouette (supports T-pose, A-pose, and chibi proportions!)
+    if fit_mesh is not None and len(fit_mesh.data.vertices) > 50:
+        verts = [v.co for v in fit_mesh.data.vertices]
+        H = target_h
+        # Detect arm outreach in upper body band (0.48*H .. 0.86*H)
+        left_arm_vs = [v for v in verts if 0.48 * H <= v.z <= 0.86 * H and v.x > 0.14 * H]
+        right_arm_vs = [v for v in verts if 0.48 * H <= v.z <= 0.86 * H and v.x < -0.14 * H]
+        if len(left_arm_vs) >= 8 and len(right_arm_vs) >= 8:
+            max_lx = max(v.x for v in left_arm_vs)
+            if max_lx > 0.24 * H:  # Mesh is in A-pose or T-pose!
+                tip_l = [v for v in left_arm_vs if v.x >= max_lx * 0.86]
+                sh_l  = [v for v in left_arm_vs if 0.14 * H <= v.x <= 0.22 * H]
+                wrist_z = sum(v.z for v in tip_l) / len(tip_l)
+                wrist_y = sum(v.y for v in tip_l) / len(tip_l)
+                wrist_x = max_lx * 0.88
+                sh_z = (sum(v.z for v in sh_l) / len(sh_l)) if sh_l else (0.76 * H)
+                sh_y = (sum(v.y for v in sh_l) / len(sh_l)) if sh_l else 0.0
+                sh_x = 0.11 * H
+                clav_x = 0.035 * H
+
+                p_clav = Vector((clav_x, sh_y, sh_z + 0.01 * H))
+                p_sh   = Vector((sh_x, sh_y, sh_z))
+                p_wri  = Vector((wrist_x, wrist_y, wrist_z))
+                p_elb  = p_sh.lerp(p_wri, 0.50)
+                p_tip  = p_sh.lerp(p_wri, 1.14)
+
+                slot_heads_tails["l clavicle"] = (tuple(p_clav), tuple(p_sh))
+                slot_heads_tails["l upperarm"] = (tuple(p_sh), tuple(p_elb))
+                slot_heads_tails["l forearm"]  = (tuple(p_elb), tuple(p_wri))
+                slot_heads_tails["l hand"]     = (tuple(p_wri), tuple(p_tip))
+
+                slot_heads_tails["r clavicle"] = ((-p_clav.x, p_clav.y, p_clav.z), (-p_sh.x, p_sh.y, p_sh.z))
+                slot_heads_tails["r upperarm"] = ((-p_sh.x, p_sh.y, p_sh.z), (-p_elb.x, p_elb.y, p_elb.z))
+                slot_heads_tails["r forearm"]  = ((-p_elb.x, p_elb.y, p_elb.z), (-p_wri.x, p_wri.y, p_wri.z))
+                slot_heads_tails["r hand"]     = ((-p_wri.x, p_wri.y, p_wri.z), (-p_tip.x, p_tip.y, p_tip.z))
+                # Align spine1/neck top to shoulder height
+                slot_heads_tails["spine1"] = ((0.0, sh_y, 0.60 * H), (0.0, sh_y, sh_z + 0.02 * H))
+                slot_heads_tails["neck"]   = ((0.0, sh_y, sh_z + 0.02 * H), (0.0, sh_y, sh_z + 0.08 * H))
+                slot_heads_tails["head"]   = ((0.0, sh_y, sh_z + 0.08 * H), (0.0, sh_y, H * 0.96))
+
+        # Fit leg X separation from lower-calf/ankle band (0.08*H .. 0.35*H)
+        left_leg_vs = [v for v in verts if 0.08 * H <= v.z <= 0.35 * H and v.x > 0.015 * H]
+        if len(left_leg_vs) >= 8:
+            leg_x = sum(v.x for v in left_leg_vs) / len(left_leg_vs)
+            leg_y = sum(v.y for v in left_leg_vs) / len(left_leg_vs)
+            leg_x = max(0.045 * H, min(0.18 * H, leg_x))
+            hip_z = 0.48 * H
+            knee_z = 0.26 * H
+            ank_z = 0.055 * H
+            slot_heads_tails["pelvis"]  = ((0.0, leg_y, hip_z), (0.0, leg_y, 0.54 * H))
+            slot_heads_tails["spine"]   = ((0.0, leg_y, 0.54 * H), (0.0, leg_y, 0.60 * H))
+            slot_heads_tails["l thigh"] = ((leg_x, leg_y, hip_z), (leg_x, leg_y, knee_z))
+            slot_heads_tails["l calf"]  = ((leg_x, leg_y, knee_z), (leg_x, leg_y, ank_z))
+            slot_heads_tails["l foot"]  = ((leg_x, leg_y, ank_z), (leg_x, leg_y - 0.07 * H, 0.015 * H))
+            slot_heads_tails["r thigh"] = ((-leg_x, leg_y, hip_z), (-leg_x, leg_y, knee_z))
+            slot_heads_tails["r calf"]  = ((-leg_x, leg_y, knee_z), (-leg_x, leg_y, ank_z))
+            slot_heads_tails["r foot"]  = ((-leg_x, leg_y, ank_z), (-leg_x, leg_y - 0.07 * H, 0.015 * H))
 
     arm_data = bpy.data.armatures.new("LuzRef19_Armature")
     arm_obj = bpy.data.objects.new("LuzRef19_Armature", arm_data)
@@ -540,7 +973,25 @@ def map_rigged_armature_to_19(src_arm, transform_info, character, custom_bone_ma
             slot_to_src[slot_v] = src_arm.data.bones.get(k)
 
     # Auto-detect remaining slots from source armature bones
+    # Special League of Legends / Riot rig rule: if rig has BOTH Clavicle and Shoulder (e.g. L_Clavicle + L_Shoulder + L_Elbow),
+    # Clavicle is 'l clavicle' and Shoulder is 'l upperarm'!
+    bone_names_norm = {b.name: normalize_token(b.name) for b in src_arm.data.bones}
+    has_explicit_clavicle = any("clavicle" in n for n in bone_names_norm.values())
     for b in src_arm.data.bones:
+        n = bone_names_norm[b.name]
+        if has_explicit_clavicle and n in ("l shoulder", "shoulder l", "leftshoulder"):
+            if "l upperarm" not in slot_to_src:
+                slot_to_src["l upperarm"] = b
+            continue
+        if has_explicit_clavicle and n in ("r shoulder", "shoulder r", "rightshoulder"):
+            if "r upperarm" not in slot_to_src:
+                slot_to_src["r upperarm"] = b
+            continue
+        # If rig has Spine1 + Spine2 + Spine3 (like LoL Riven), Spine1 -> spine, Spine3 -> spine1
+        if n == "spine1" and any(v in ("spine2", "spine3") for v in bone_names_norm.values()):
+            if "spine" not in slot_to_src:
+                slot_to_src["spine"] = b
+            continue
         slot = detect_bone_slot(b.name)
         if slot and slot not in slot_to_src:
             slot_to_src[slot] = b
@@ -666,6 +1117,11 @@ def export_triangulated_obj_and_weights(work_mesh, out_dir, export_bones=None, w
     for poly in temp_mesh.polygons:
         if len(poly.loop_indices) != 3:
             continue
+        mat_name = "default"
+        if poly.material_index is not None and 0 <= poly.material_index < len(work_mesh.material_slots):
+            mslot = work_mesh.material_slots[poly.material_index]
+            if mslot and mslot.material and mslot.material.name:
+                mat_name = clean_mat_filename(mslot.material.name)
         tri_tokens = []
         for li in poly.loop_indices:
             loop = temp_mesh.loops[li]
@@ -695,7 +1151,7 @@ def export_triangulated_obj_and_weights(work_mesh, out_dir, export_bones=None, w
                 vn_list.append(n_key)
 
             tri_tokens.append(f"{vi + 1}/{ti}/{ni}")
-        faces_out.append(tri_tokens)
+        faces_out.append((mat_name, tri_tokens))
 
     with open(obj_path, "w", encoding="utf-8", newline="\n") as f:
         f.write("# Exported by LuzDaDupla import_glb_skin.py\n")
@@ -706,7 +1162,11 @@ def export_triangulated_obj_and_weights(work_mesh, out_dir, export_bones=None, w
             f.write(f"vt {u:.6f} {v:.6f}\n")
         for nx, ny, nz in vn_list:
             f.write(f"vn {nx:.5f} {ny:.5f} {nz:.5f}\n")
-        for t0, t1, t2 in faces_out:
+        cur_mat = None
+        for mat_name, (t0, t1, t2) in faces_out:
+            if mat_name != cur_mat:
+                cur_mat = mat_name
+                f.write(f"usemtl {cur_mat}\n")
             f.write(f"f {t0} {t1} {t2}\n")
 
     bpy.data.meshes.remove(temp_mesh)
@@ -786,6 +1246,7 @@ def parse_args():
     p.add_argument("--bone-map", default="", help="Optional JSON file mapping canonical slots to source bone names")
     p.add_argument("--dump-bone-map", default="", help="Optional path to save the detected bone mapping JSON for manual editing")
     p.add_argument("--mesh-name", default="", help="Optional mesh name substring filter")
+    p.add_argument("--exclude-mat", default="", help="Comma-separated material names to exclude from export (e.g. 'wings,Nor_Sword')")
     p.add_argument("--armature-name", default="", help="Optional armature name substring filter")
     p.add_argument("--height", type=float, default=0.0,
                    help="Target height in meters (0 = use target character's canonical height; pass -1 to keep raw model size)")
@@ -862,6 +1323,8 @@ def main():
         scale_mult=args.scale,
         normalize_pivot=normalize_pivot,
     )
+    if args.exclude_mat:
+        strip_excluded_materials(work_mesh, args.exclude_mat)
 
     prefab_char = "Weiss" if args.character == "Any" else args.character
     prefab_path = os.path.join(args.resources_dir, f"{prefab_char}.prefab")
@@ -895,11 +1358,29 @@ def main():
                 f"Use --dump-bone-map / --bone-map to map custom bone names, or use --mode unrigged / --mode rigid."
             )
         weight_rows, unweighted_verts = extract_normalized_weights(work_mesh, vg_to_idx, len(export_bones), default_bone_idx=0)
+        if unweighted_verts > 0:
+            for vi, v in enumerate(work_mesh.data.vertices):
+                if weight_rows[vi][0][1] == 1.0 and weight_rows[vi][0][0] == 0:
+                    has_mapped = any(
+                        g.weight > 1e-5 and g.group < len(work_mesh.vertex_groups) and work_mesh.vertex_groups[g.group].name in vg_to_idx
+                        for g in v.groups
+                    )
+                    if not has_mapped:
+                        p = v.co
+                        dists = []
+                        for bi, b in enumerate(export_bones):
+                            d = max(1e-3, dist_point_to_segment(p, b["head"], b["tail"]))
+                            dists.append((bi, 1.0 / (d * d * d * d)))
+                        dists.sort(key=lambda x: x[1], reverse=True)
+                        top2 = dists[:2]
+                        s = top2[0][1] + top2[1][1]
+                        weight_rows[vi] = [(top2[0][0], top2[0][1] / s), (top2[1][0], top2[1][1] / s), (0, 0.0), (0, 0.0)]
+            unweighted_verts = 0
 
     elif mode == "unrigged":
-        # Clear any leftover vertex groups and bind automatically to the 19-bone RWBY reference skeleton
+        # Clear any leftover vertex groups and bind automatically to the 19-bone RWBY reference skeleton fitted to work_mesh
         work_mesh.vertex_groups.clear()
-        ref_arm, export_bones = build_reference_19_armature(prefab_char, prefab_path=prefab_path)
+        ref_arm, export_bones = build_reference_19_armature(prefab_char, prefab_path=prefab_path, fit_mesh=work_mesh)
 
         # Weld duplicate seam vertices temporarily on a helper mesh if needed so Bone Heat Weighting solves cleanly on GLBs
         work_Copy = work_mesh.copy()
@@ -944,9 +1425,8 @@ def main():
                     p = v.co
                     dists = []
                     for bi, b in enumerate(export_bones):
-                        mid = (b["head"] + b["tail"]) * 0.5
-                        d = max(1e-4, (p - mid).length)
-                        dists.append((bi, 1.0 / (d * d * d)))
+                        d = max(1e-3, dist_point_to_segment(p, b["head"], b["tail"]))
+                        dists.append((bi, 1.0 / (d * d * d * d)))
                     dists.sort(key=lambda x: x[1], reverse=True)
                     top2 = dists[:2]
                     s = top2[0][1] + top2[1][1]
@@ -973,7 +1453,7 @@ def main():
             weight_rows = [[(attach_idx, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)] for _ in range(v_len)]
 
     mesh_stats = export_triangulated_obj_and_weights(work_mesh, out_dir, export_bones=export_bones, weight_rows=weight_rows)
-    thumb_png = render_three_quarter_preview(work_mesh, out_dir)
+    thumb_png = render_three_quarter_preview(work_mesh, out_dir, export_bones=export_bones, weight_rows=weight_rows, skin_id=skin_id)
 
     display_name = skin_id.replace("_", " ")
     notes = f"Generated via import_glb_skin.py (mode={mode})"
