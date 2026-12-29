@@ -9,8 +9,10 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 // Mod Loader In-Game 100% Proprietario do Farewell (Zero GVK / Zero BepInEx / Zero .exe externo).
-// Chamado cirurgicamente por 1 unica instrucao `call System.Void FarewellLoader::Boot()`
-// no final de ApplicationManager.Awake() na base limpa Steam (3939DA8A...).
+// Boot() e chamado de duas formas possiveis:
+//  - pelo bootstrap Doorstop (install-m1.ps1, copia em Farewell\Core), via Postfix em ApplicationManager.Awake();
+//  - pelo patch IL legado (install-loader.ps1, copia em Managed): 1 instrucao `call System.Void FarewellLoader::Boot()`
+//    no final de ApplicationManager.Awake() na base limpa Steam (3939DA8A...).
 public static class FarewellLoader
 {
     public delegate void OpenUiCallback(int tabIndex);
@@ -51,7 +53,7 @@ public static class FarewellLoader
 
     static bool s_bootScheduled;
     static bool s_initialized;
-    static Harmony s_uiHarmony;
+    static object s_uiHarmony;
     static FarewellLoaderHost s_host;
     static OpenUiCallback s_openMainUi;
     static ModuleToggleCallback s_moduleListener;
@@ -69,6 +71,9 @@ public static class FarewellLoader
     public static bool IsInitialized { get { return s_initialized; } }
     public static int ModCount { get { return s_mods.Count; } }
     public static bool IsNativeUiOpen { get; private set; }
+
+    // Versao do contrato lido por reflexao pelo farewell.dll (FarewellLoaderBridge). Aumentar ao mudar assinaturas publicas.
+    public static readonly int ApiVersion = 2;
 
     public static void Boot()
     {
@@ -132,7 +137,7 @@ public static class FarewellLoader
                 if (s_mods[i].IsVirtualModule)
                 {
                     try { s_moduleListener(s_mods[i].Id, s_mods[i].Enabled); }
-                    catch { }
+                    catch (Exception ex) { Debug.LogWarning("[FarewellLoader] Listener de modulo falhou em " + s_mods[i].Id + ": " + ex.Message); }
                 }
             }
         }
@@ -353,7 +358,7 @@ public static class FarewellLoader
             string disabledFlag = Path.Combine(Path.Combine(Application.dataPath, "Plugins"), "farewell.disabled");
             File.WriteAllText(disabledFlag, "Safe mode enabled by Crash Guard");
         }
-        catch { }
+        catch (Exception ex) { Debug.LogWarning("[FarewellLoader] Nao foi possivel gravar farewell.disabled (Modo Seguro nao persistiu): " + ex.Message); }
     }
 
     internal static void InitializeAfterFirstFrame()
@@ -410,35 +415,43 @@ public static class FarewellLoader
                 StartMod(s_mods[i]);
         }
         StartFarewellHostIfPresent();
-        ApplyNativeUiHarmonyPatches();
+        try { ApplyNativeUiHarmonyPatches(); }
+        catch (Exception ex) { Debug.LogWarning("[FarewellLoader] Harmony indisponivel; menu MODS nativo desativado: " + ex); }
         SaveIni();
         Debug.Log("[FarewellLoader] Ativo (" + s_mods.Count + " mod(s) descobertos).");
+        try
+        {
+            Debug.Log("[FarewellLoader] ApiVersion=" + ApiVersion + " carregado de: " + typeof(FarewellLoader).Assembly.Location);
+        }
+        catch { }
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static void ApplyNativeUiHarmonyPatches()
     {
         if (s_uiHarmony != null) return;
         try
         {
-            s_uiHarmony = new Harmony("farewell.loader.nativeui");
+            Harmony h = new Harmony("farewell.loader.nativeui");
+            s_uiHarmony = h;
 
             MethodInfo mMainInit = AccessTools.Method(typeof(MainMenuController), "Initialize");
             if (mMainInit != null)
-                s_uiHarmony.Patch(mMainInit, null, new HarmonyMethod(typeof(FarewellLoaderHost), "PostfixMainMenuInitialize"), null, null, null);
+                h.Patch(mMainInit, null, new HarmonyMethod(typeof(FarewellLoaderHost), "PostfixMainMenuInitialize"), null, null, null);
 
             MethodInfo mPauseInit = AccessTools.Method(typeof(InGameMenuPanelController), "Initialize");
             if (mPauseInit != null)
-                s_uiHarmony.Patch(mPauseInit, null, new HarmonyMethod(typeof(FarewellLoaderHost), "PostfixInGameMenuInitialize"), null, null, null);
+                h.Patch(mPauseInit, null, new HarmonyMethod(typeof(FarewellLoaderHost), "PostfixInGameMenuInitialize"), null, null, null);
 
             MethodInfo mSettingsInit = AccessTools.Method(typeof(SettingsController), "Initialize");
             if (mSettingsInit != null)
-                s_uiHarmony.Patch(mSettingsInit, null, new HarmonyMethod(typeof(FarewellLoaderHost), "PostfixSettingsInitialize"), null, null, null);
+                h.Patch(mSettingsInit, null, new HarmonyMethod(typeof(FarewellLoaderHost), "PostfixSettingsInitialize"), null, null, null);
 
             Debug.Log("[FarewellLoader] Hooks nativos aplicados em MainMenuController, InGameMenuPanelController e SettingsController.");
         }
         catch (Exception ex)
         {
-            Debug.LogWarning("[FarewellLoader] Falha ao aplicar hooks de UI nativa: " + ex.Message);
+            Debug.LogWarning("[FarewellLoader] Falha ao aplicar hooks de UI nativa: " + ex);
         }
     }
 
@@ -1263,7 +1276,7 @@ public static class FarewellLoader
                         FarewellLoaderHost.DisableLocalizeComponents(m_detailsBox.gameObject);
                 }
             }
-            catch { }
+            catch (Exception ex) { Debug.LogWarning("[FarewellLoader] PrestigeDetailsBox indisponivel: " + ex.Message); }
         }
 
         public override void Initialize()
@@ -1449,10 +1462,15 @@ public static class FarewellLoader
             }
         }
 
+        static bool CanConfigure(ModRecord rec)
+        {
+            return rec != null && rec.ConfigCreator != null && rec.Enabled && rec.Active;
+        }
+
         void UpdateConfigButtonState(ModRecord rec)
         {
             if (m_configBtnItem == null) return;
-            bool canConfig = rec != null && rec.ConfigCreator != null;
+            bool canConfig = CanConfigure(rec);
             if (m_configBtnItem.Button != null)
                 m_configBtnItem.Button.interactable = canConfig;
             CanvasGroup cg = m_configBtnItem.GetComponent<CanvasGroup>();
@@ -1479,7 +1497,7 @@ public static class FarewellLoader
 
             if (rec == null) return;
 
-            bool hasConfig = rec.ConfigCreator != null;
+            bool hasConfig = CanConfigure(rec);
             bool restartPending = (rec.RequiresRestart && rec.Enabled != rec.Active) || (rec.Enabled && !rec.Active);
             bool hasWarning = !string.IsNullOrEmpty(rec.LastError);
 
@@ -1543,6 +1561,11 @@ public static class FarewellLoader
                 SetDescriptionText("Este mod não possui opções de configuração.");
                 return;
             }
+            if (!CanConfigure(target))
+            {
+                SetDescriptionText("Ative o mod para abrir as opções.");
+                return;
+            }
 
             m_selectedMod = target;
             m_selectedModId = target.Id;
@@ -1561,16 +1584,42 @@ public static class FarewellLoader
             };
 
             m_modsPanel.Hide();
-            subCtrl = target.ConfigCreator(onSubBack);
-            if (subCtrl != null)
+            try
             {
-                m_subController = subCtrl;
-                subCtrl.Initialize();
+                subCtrl = target.ConfigCreator(onSubBack);
+                if (subCtrl != null)
+                {
+                    subCtrl.Initialize();
+                    m_subController = subCtrl;
+                }
+                else
+                {
+                    m_modsPanel.Show();
+                }
             }
-            else
+            catch (Exception ex)
             {
-                m_modsPanel.Show();
+                Debug.LogWarning("[FarewellLoader] Falha ao abrir as opcoes de '" + target.Id + "': " + ex);
+                RecoverFromSubPanelFailure(subCtrl);
+                subCtrl = null;
+                SetDescriptionText("Falha ao abrir as opções deste mod. Veja o output_log.txt.");
             }
+        }
+
+        void RecoverFromSubPanelFailure(PanelController failed)
+        {
+            if (failed != null)
+            {
+                try { failed.CleanUp(); }
+                catch (Exception ex2) { Debug.LogWarning("[FarewellLoader] CleanUp do painel com falha: " + ex2.Message); }
+            }
+            m_subController = null;
+            try
+            {
+                if (m_modsPanel != null) m_modsPanel.Show();
+                RebuildList();
+            }
+            catch (Exception ex3) { Debug.LogWarning("[FarewellLoader] Falha ao restaurar a lista de mods: " + ex3.Message); }
         }
 
         public override void CleanUp()
@@ -1660,7 +1709,14 @@ public static class FarewellLoader
         {
             if (m_subController != null)
             {
-                m_subController.Update();
+                PanelController sub = m_subController;
+                try { sub.Update(); }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning("[FarewellLoader] Erro no painel de opcoes; voltando para a lista: " + ex);
+                    RecoverFromSubPanelFailure(sub);
+                    SetDescriptionText("O painel de opções falhou e foi fechado. Veja o output_log.txt.");
+                }
                 return;
             }
 

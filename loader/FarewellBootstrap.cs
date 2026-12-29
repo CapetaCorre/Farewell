@@ -13,16 +13,29 @@ namespace Doorstop
         static bool s_hooked;
         static bool s_disabled;
         static bool s_bootInvoked;
-        static Harmony s_bootHarmony;
+        static object s_bootHarmony;
 
         public static void Start()
         {
             try
             {
-                string asmLoc = typeof(Entrypoint).Assembly.Location;
+                string asmLoc = null;
+                try { asmLoc = typeof(Entrypoint).Assembly.Location; } catch { }
+                if (string.IsNullOrEmpty(asmLoc))
+                {
+                    string invoke = Environment.GetEnvironmentVariable("DOORSTOP_INVOKE_DLL_PATH");
+                    if (!string.IsNullOrEmpty(invoke)) asmLoc = Path.GetFullPath(invoke);
+                }
+                if (string.IsNullOrEmpty(asmLoc)) return;
                 s_coreDir = Path.GetDirectoryName(asmLoc);
                 string farewellDir = Path.GetDirectoryName(s_coreDir);
                 s_logPath = Path.Combine(farewellDir, "farewell_bootstrap.log");
+                try
+                {
+                    FileInfo fi = new FileInfo(s_logPath);
+                    if (fi.Exists && fi.Length > 262144) File.Delete(s_logPath);
+                }
+                catch { }
 
                 Log("=== FarewellBootstrap Start (" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ") + ") ===");
                 Log("CoreDir=" + s_coreDir + " PtrSize=" + IntPtr.Size);
@@ -74,6 +87,16 @@ namespace Doorstop
                     return null;
                 int comma = args.Name.IndexOf(',');
                 string simpleName = comma > 0 ? args.Name.Substring(0, comma).Trim() : args.Name.Trim();
+                Assembly[] loaded = AppDomain.CurrentDomain.GetAssemblies();
+                for (int i = 0; i < loaded.Length; i++)
+                {
+                    try
+                    {
+                        if (string.Equals(loaded[i].GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase))
+                            return loaded[i];
+                    }
+                    catch { }
+                }
                 string candidate = Path.Combine(s_coreDir, simpleName + ".dll");
                 if (File.Exists(candidate))
                     return Assembly.LoadFrom(candidate);
@@ -131,9 +154,10 @@ namespace Doorstop
                     return;
                 }
 
-                s_bootHarmony = new Harmony("farewell.core.boot");
+                Harmony h = new Harmony("farewell.core.boot");
+                s_bootHarmony = h;
                 MethodInfo postfix = typeof(Entrypoint).GetMethod("OnApplicationManagerAwakePostfix", BindingFlags.Static | BindingFlags.NonPublic);
-                s_bootHarmony.Patch(awake, null, new HarmonyMethod(postfix), null, null, null);
+                h.Patch(awake, null, new HarmonyMethod(postfix), null, null, null);
                 Log("HarmonyX Postfix aplicado em ApplicationManager.Awake() (farewell.core.boot).");
             }
             catch (Exception ex)
@@ -164,6 +188,14 @@ namespace Doorstop
                         break;
                     }
                 }
+                if (loaderAsm != null)
+                {
+                    string loadedFrom = "";
+                    try { loadedFrom = loaderAsm.Location; } catch { }
+                    if (!string.IsNullOrEmpty(loadedFrom) &&
+                        !string.Equals(Path.GetFullPath(loadedFrom), Path.GetFullPath(loaderPath), StringComparison.OrdinalIgnoreCase))
+                        Log("AVISO: FarewellLoader ja estava carregado de " + loadedFrom + " (instalacao mista: install-loader.ps1 + install-m1.ps1). A copia em Core nao sera usada.");
+                }
                 if (loaderAsm == null)
                     loaderAsm = Assembly.LoadFrom(loaderPath);
 
@@ -183,16 +215,25 @@ namespace Doorstop
 
                 s_bootInvoked = true;
                 bootMethod.Invoke(null, null);
-                if (s_bootHarmony != null)
-                {
-                    try { s_bootHarmony.UnpatchSelf(); } catch { }
-                }
+                try { UnpatchBoot(); }
+                catch (Exception exUnpatch) { Log("UnpatchBoot falhou: " + exUnpatch.Message); }
                 Log("FarewellLoader.Boot() invocado com sucesso via Postfix.");
             }
             catch (Exception ex)
             {
                 Log("EXCECAO em OnApplicationManagerAwakePostfix(): " + ex);
             }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void UnpatchBoot()
+        {
+            try
+            {
+                Harmony h = s_bootHarmony as Harmony;
+                if (h != null) h.UnpatchSelf();
+            }
+            catch (Exception ex) { Log("UnpatchSelf falhou: " + ex.Message); }
         }
 
         static void Log(string msg)
