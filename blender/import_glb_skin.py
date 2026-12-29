@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Complete GLB / FBX / OBJ / BLEND -> LuzDaDupla Skin Pipeline for RWBY: Grimm Eclipse.
+Complete GLB / FBX / OBJ / BLEND -> Farewell Skin Pipeline for RWBY: Grimm Eclipse.
 
 Supports 4 modes (--mode):
   - auto (default): detects rigged humanoid GLB vs unrigged mesh
@@ -14,14 +14,14 @@ Supports 4 modes (--mode):
 
 Always exports to a SEPARATE preview directory by default (`blender/_preview/<SkinName>`)
 so source files and installed game skins are never overwritten accidentally.
-Pass `--publish-dir` only when ready to copy the validated package to `LuzDaDupla/Skins/<SkinName>`.
+Pass `--publish-dir` only when ready to copy the validated package to `Farewell/Skins/<SkinName>`.
 
 Outputs generated in `<out_dir>`:
   - model.obj      (deduped UVs & normals, Unity coordinate system, exact winding)
   - weights.txt    (up to 4 normalized bone influences per vertex, omitted in pure static mode)
   - bones.txt      (19-bone humanoid or custom articulated hierarchy in rest pose)
   - skin.png       (extracted/baked main albedo texture from material/GLB)
-  - preview.png    (96x96 thumbnail for the in-game LuzDaDupla Skins menu)
+  - preview.png    (96x96 thumbnail for the in-game Farewell Skins menu)
   - skin.ini       (manifest with name, character, mode, hideWeapon, scale, notes)
   - report.json    (diagnostic report: vertex counts, bone mapping, bounds, missing bones)
 """
@@ -1154,7 +1154,7 @@ def export_triangulated_obj_and_weights(work_mesh, out_dir, export_bones=None, w
         faces_out.append((mat_name, tri_tokens))
 
     with open(obj_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("# Exported by LuzDaDupla import_glb_skin.py\n")
+        f.write("# Exported by Farewell import_glb_skin.py\n")
         for v in temp_mesh.vertices:
             ux, uy, uz = blender_to_unity_pos(v.co)
             f.write(f"v {ux:.6f} {uy:.6f} {uz:.6f}\n")
@@ -1235,7 +1235,7 @@ def parse_args():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     default_res = os.path.join(script_dir, "export", "anim", "ExportedProject", "Assets", "Resources")
 
-    p = argparse.ArgumentParser(description="Import GLB/FBX/OBJ/BLEND and export a validated LuzDaDupla skin package.")
+    p = argparse.ArgumentParser(description="Import GLB/FBX/OBJ/BLEND and export a validated Farewell skin package.")
     p.add_argument("--input", required=True, help="Path to source .glb, .gltf, .fbx, .obj, or .blend")
     p.add_argument("--name", default="", help="Skin folder/ID name (defaults to input filename)")
     p.add_argument("--character", default="Weiss", help="Target RWBY character (Ruby, Weiss, Blake, Yang, Jaune, Nora, Pyrrha, Ren, Any)")

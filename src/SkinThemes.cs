@@ -102,8 +102,8 @@ internal sealed class SkinThemesManager
         baseDirectory = baseDir;
         skinsDir = Path.Combine(baseDir, "Skins");
         weaponsDir = Path.Combine(baseDir, "Weapons");
-        presetsPath = Path.Combine(baseDir, "LuzDaDupla_AnimThemes.ini");
-        armoryPath = Path.Combine(baseDir, "LuzDaDupla_Armory.ini");
+        presetsPath = Path.Combine(baseDir, "Farewell_AnimThemes.ini");
+        armoryPath = Path.Combine(baseDir, "Farewell_Armory.ini");
         SeedDefaultThemes();
         AutoDiscoverSkinFolderThemes();
         LoadPresets();

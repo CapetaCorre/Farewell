@@ -15,7 +15,7 @@ internal sealed class Duo
     public SynergyCallback OnSynergyReady;
 
     const byte EventCode = 176;
-    const string Signature = "LuzDaDupla/1";
+    const string Signature = "Farewell/1";
     const int HysteresisMargin = 4;
 
     bool share;

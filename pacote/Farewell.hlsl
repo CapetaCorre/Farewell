@@ -1,4 +1,4 @@
-// LuzDaDupla.hlsl v3 — Oclusao (SSAO/GTAO/HBAO+/SSGI), SSR, Fresnel, SSS, Triplanar,
+// Farewell.hlsl v3 — Oclusao (SSAO/GTAO/HBAO+/SSGI), SSR, Fresnel, SSS, Triplanar,
 //                      Volumetric God Rays, Tonemapping (ACES/Uncharted2/Neutral), DoF, CA e CAS.
 // Compilado em runtime pelo D3DCompiler_47.dll (vs_5_0 / ps_5_0).
 

@@ -3,16 +3,16 @@ using System.IO;
 using System.Collections.Generic;
 using UnityEngine;
 
-public static class LuzDaDuplaPlugin
+public static class FarewellPlugin
 {
-    static LuzDaDupla instance;
+    static Farewell instance;
 
     public static void Start()
     {
         if (instance) return;
         var root = new GameObject("Farewell");
         UnityEngine.Object.DontDestroyOnLoad(root);
-        instance = root.AddComponent<LuzDaDupla>();
+        instance = root.AddComponent<Farewell>();
     }
 
     public static void Stop()
@@ -24,7 +24,7 @@ public static class LuzDaDuplaPlugin
     }
 }
 
-public sealed class LuzDaDupla : MonoBehaviour
+public sealed class Farewell : MonoBehaviour
 {
     public const string BuildId = "v1.3.3";
 
@@ -62,8 +62,8 @@ public sealed class LuzDaDupla : MonoBehaviour
 
     void Awake()
     {
-        directory = Path.Combine(Application.dataPath, "LuzDaDupla");
-        configPath = Path.Combine(Application.dataPath, "LuzDaDupla_Config.ini");
+        directory = Path.Combine(Application.dataPath, "Farewell");
+        configPath = Path.Combine(Application.dataPath, "Farewell_Config.ini");
         cfg.Load(configPath);
         skins.Initialize(directory);
         for (int i = 0; i < remoteSkins.Length; i++)

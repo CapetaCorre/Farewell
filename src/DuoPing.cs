@@ -21,9 +21,9 @@ internal sealed class DuoPing
     };
 
     const byte EventCode = 176;
-    const string PingSig = "LuzDaDupla/Ping1";
-    const string AckSig = "LuzDaDupla/PingAck1";
-    const string CancelSig = "LuzDaDupla/PingCancel1";
+    const string PingSig = "Farewell/Ping1";
+    const string AckSig = "Farewell/PingAck1";
+    const string CancelSig = "Farewell/PingCancel1";
     const float PingDuration = 12f;
     const float HoldThreshold = 0.26f;
     const float MinSendInterval = 0.6f;

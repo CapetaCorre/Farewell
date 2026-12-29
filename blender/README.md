@@ -1,7 +1,7 @@
-# Fluxo de Skins com Blender (`LuzDaDupla`)
+# Fluxo de Skins com Blender (`Farewell`)
 
 A aba **Skins** no menu do mod (`Insert` -> **Skins**) carrega pacotes instalados em:
-`D:\SteamLibrary\steamapps\common\RWBY_GE\rwby-ge_Data\LuzDaDupla\Skins\<NomeDaSkin>\`
+`D:\SteamLibrary\steamapps\common\RWBY_GE\rwby-ge_Data\Farewell\Skins\<NomeDaSkin>\`
 
 Todos os scripts em `blender/` são parametrizados via linha de comando e **exportam sempre para uma pasta separada de prévia** (`blender\_preview\<NomeDaSkin>\`) por padrão, preservando seus `.glb`, `.blend` e skins já instaladas no jogo.
 
@@ -9,7 +9,7 @@ Todos os scripts em `blender/` são parametrizados via linha de comando e **expo
 
 ## 1. Estrutura de um Pacote de Skin
 
-Cada pasta em `LuzDaDupla\Skins\<NomeDaSkin>\` pode conter:
+Cada pasta em `Farewell\Skins\<NomeDaSkin>\` pode conter:
 
 | Arquivo | Obrigatório? | Descrição |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ character=Any
 mode=skinned
 hideWeapon=false
 scale=1.0000
-author=LuzDaDupla
+author=Farewell
 notes=Compatível com todos os 8 personagens via retargeting de 19 ossos
 ```
 
@@ -86,10 +86,10 @@ Gera `model.obj` + `skin.ini` com `mode=static` (sem `weights.txt` nem `bones.tx
 ```
 
 ### Publicando no Jogo após Conferir a Prévia
-Depois de conferir `report.json` e os arquivos em `blender\_preview\<NomeDaSkin>\`, adicione `--publish-dir` (ou copie a pasta manualmente) para instalar em `LuzDaDupla\Skins\`:
+Depois de conferir `report.json` e os arquivos em `blender\_preview\<NomeDaSkin>\`, adicione `--publish-dir` (ou copie a pasta manualmente) para instalar em `Farewell\Skins\`:
 
 ```powershell
---publish-dir "D:\SteamLibrary\steamapps\common\RWBY_GE\rwby-ge_Data\LuzDaDupla\Skins\MinhaSkin"
+--publish-dir "D:\SteamLibrary\steamapps\common\RWBY_GE\rwby-ge_Data\Farewell\Skins\MinhaSkin"
 ```
 No jogo, abra `Insert` -> aba **Skins** -> **Recarregar Lista**. As armas originais são preservadas por padrão (use **Ocultar Arma Original** no menu ou `--hide-weapon` na exportação quando a skin já trouxer arma própria).
 

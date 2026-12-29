@@ -16,8 +16,8 @@ internal sealed class RemoteSkinState
 internal sealed class DuoSkinSync
 {
     const byte EventCode = 176;
-    const string SkinSig = "LuzDaDupla/Skin1";
-    const string HashSig = "LuzDaDupla/SkinHash1";
+    const string SkinSig = "Farewell/Skin1";
+    const string HashSig = "Farewell/SkinHash1";
     const float SendInterval = 1.5f;
     const float HashInterval = 5.0f;
     const float HashRefreshInterval = 30.0f;

@@ -27,7 +27,7 @@ Mod gráfico, de skins 3D, animações, modo foto e recursos cooperativos (até 
 
 1. Instale o **gvkModAPI** no *RWBY: Grimm Eclipse*.
 2. Baixe `Farewell_v1.3.2.zip` na aba **Releases**.
-3. Extraia `farewell.dll` e `LuzDaDupla.hlsl` dentro de:
+3. Extraia `farewell.dll` e `Farewell.hlsl` dentro de:
    `...\SteamLibrary\steamapps\common\RWBY_GE\rwby-ge_Data\Plugins\`
 4. Abra o jogo e aperte **`Insert`** para abrir o menu (ou **`F4`** para alternar o visual e **`F12`** para o Modo Foto).
 

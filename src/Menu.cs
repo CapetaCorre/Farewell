@@ -603,7 +603,7 @@ internal sealed class LuzMenu
             DragHeader(new Rect(0,0,190,62));
             return;
         }
-        GUI.Label(new Rect(198,13,100,34), LuzDaDupla.BuildId, subTitleStyle);
+        GUI.Label(new Rect(198,13,100,34), Farewell.BuildId, subTitleStyle);
         if (GUI.Button(new Rect(w-224,14,112,31), "Barra rápida", pillBtnStyle))
         { lastLayout = layout; cfg.MenuLayout = 2; }
         if (GUI.Button(new Rect(w-106,14,90,31), "Fechar  Ins", pillBtnStyle)) Open = false;
@@ -689,7 +689,7 @@ internal sealed class LuzMenu
 
     void LoadSelectedProfile(LuzConfig cfg, string configPath, SkinManager skins)
     {
-        string profilesDir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(configPath), "LuzDaDupla_Perfis");
+        string profilesDir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(configPath), "Farewell_Perfis");
         string pFile = System.IO.Path.Combine(profilesDir, ProfileFiles[profileIdx]);
         if (System.IO.File.Exists(pFile))
         {
@@ -1395,7 +1395,7 @@ internal sealed class LuzMenu
         }
         GUILayout.EndHorizontal();
         GUILayout.Space(4);
-        string profilesDir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(configPath), "LuzDaDupla_Perfis");
+        string profilesDir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(configPath), "Farewell_Perfis");
         string pFile = System.IO.Path.Combine(profilesDir, ProfileFiles[profileIdx]);
         GUILayout.BeginHorizontal();
         if (GUILayout.Button("Carregar Perfil '" + ProfileLabels[profileIdx] + "'", pillGreenStyle, GUILayout.Height(26)))
@@ -1422,7 +1422,7 @@ internal sealed class LuzMenu
             if (GUILayout.Button(ComboLabels[i], act ? pillActiveStyle : pillBtnStyle, GUILayout.Height(24), GUILayout.ExpandWidth(true)))
                 comboIdx = i;
         }
-        string combosDir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(configPath), "LuzDaDupla_Combos");
+        string combosDir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(configPath), "Farewell_Combos");
         string cFile = System.IO.Path.Combine(combosDir, ComboFiles[comboIdx]);
         if (GUILayout.Button("Aplicar", pillGreenStyle, GUILayout.Width(68), GUILayout.Height(24)))
         {

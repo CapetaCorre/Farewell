@@ -25,7 +25,7 @@ KNOWN_CHARACTERS = ("Ruby", "Weiss", "Blake", "Yang", "Jaune", "Nora", "Pyrrha",
 
 def unity_to_blender_pos(x, y, z):
     # Unity (X right, Y up, Z forward) -> RWBY Blender setup (-X, -Z_back / +Z, +Y_up)
-    # Note: matches Unity<->Blender convention used by LuzDaDupla OBJ exporter:
+    # Note: matches Unity<->Blender convention used by Farewell OBJ exporter:
     # Blender (-X, -Z, +Y) <-> Unity (-bx, bz, -by)
     return Vector((-x, -z, y))
 

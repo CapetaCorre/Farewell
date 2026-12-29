@@ -157,7 +157,7 @@ internal sealed class Visual
 
             CaptureAndConfigureLights(cfg);
 
-            string hlslPath = Path.Combine(Path.Combine(Application.dataPath, "Plugins"), "LuzDaDupla.hlsl");
+            string hlslPath = Path.Combine(Path.Combine(Application.dataPath, "Plugins"), "Farewell.hlsl");
             postFx = camera.gameObject.GetComponent<LuzPostFX>();
             if (!postFx) postFx = camera.gameObject.AddComponent<LuzPostFX>();
             postFx.Setup(camera, mainSun, hlslPath, cfg);
@@ -550,7 +550,7 @@ internal sealed class LuzPostFX : MonoBehaviour
             cam.RemoveCommandBuffer(CameraEvent.AfterDepthNormalsTexture, depthCmd);
             depthCmd.Dispose();
         }
-        depthCmd = new CommandBuffer { name = "LuzDaDupla_DepthNormals" };
+        depthCmd = new CommandBuffer { name = "Farewell_DepthNormals" };
         depthCmd.Blit(BuiltinRenderTextureType.DepthNormals, rtDepthNormals);
         cam.AddCommandBuffer(CameraEvent.AfterDepthNormalsTexture, depthCmd);
     }
