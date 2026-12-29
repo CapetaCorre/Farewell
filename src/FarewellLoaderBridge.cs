@@ -10,10 +10,16 @@ internal static class FarewellLoaderBridge
     static bool s_resolved;
     static Type s_loaderType;
     static PropertyInfo s_piModCount;
+    static PropertyInfo s_piIsNativeUiOpen;
     static MethodInfo s_miRegisterUi;
     static MethodInfo s_miGetModInfo;
     static MethodInfo s_miSetModEnabled;
     static MethodInfo s_miRefresh;
+    static MethodInfo s_miGetSyncedModsHash;
+    static MethodInfo s_miRequestRestart;
+    static MethodInfo s_miIsModuleEnabled;
+    static MethodInfo s_miRegisterModuleListener;
+    static MethodInfo s_miRegisterModConfig;
 
     static void EnsureResolved()
     {
@@ -34,10 +40,16 @@ internal static class FarewellLoaderBridge
             if (s_loaderType == null) return;
 
             s_piModCount = s_loaderType.GetProperty("ModCount", BindingFlags.Public | BindingFlags.Static);
+            s_piIsNativeUiOpen = s_loaderType.GetProperty("IsNativeUiOpen", BindingFlags.Public | BindingFlags.Static);
             s_miRegisterUi = s_loaderType.GetMethod("RegisterMainUI", BindingFlags.Public | BindingFlags.Static);
             s_miGetModInfo = s_loaderType.GetMethod("GetModInfo", BindingFlags.Public | BindingFlags.Static);
             s_miSetModEnabled = s_loaderType.GetMethod("SetModEnabled", BindingFlags.Public | BindingFlags.Static);
             s_miRefresh = s_loaderType.GetMethod("RefreshCatalog", BindingFlags.Public | BindingFlags.Static);
+            s_miGetSyncedModsHash = s_loaderType.GetMethod("GetSyncedModsHash", BindingFlags.Public | BindingFlags.Static);
+            s_miRequestRestart = s_loaderType.GetMethod("RequestRestartGame", BindingFlags.Public | BindingFlags.Static);
+            s_miIsModuleEnabled = s_loaderType.GetMethod("IsModuleEnabled", BindingFlags.Public | BindingFlags.Static);
+            s_miRegisterModuleListener = s_loaderType.GetMethod("RegisterModuleListener", BindingFlags.Public | BindingFlags.Static);
+            s_miRegisterModConfig = s_loaderType.GetMethod("RegisterModConfigPanel", BindingFlags.Public | BindingFlags.Static);
         }
         catch { }
     }
@@ -46,6 +58,49 @@ internal static class FarewellLoaderBridge
     {
         EnsureResolved();
         return s_loaderType != null;
+    }
+
+    public static bool IsNativeUiOpen()
+    {
+        EnsureResolved();
+        if (s_piIsNativeUiOpen == null) return false;
+        try { return (bool)s_piIsNativeUiOpen.GetValue(null, null); }
+        catch { return false; }
+    }
+
+    public static bool IsModuleEnabled(string moduleId)
+    {
+        EnsureResolved();
+        if (s_miIsModuleEnabled == null) return true;
+        try { return (bool)s_miIsModuleEnabled.Invoke(null, new object[] { moduleId }); }
+        catch { return true; }
+    }
+
+    public static void TryRegisterModuleListener(Action<string, bool> onModuleToggle)
+    {
+        EnsureResolved();
+        if (s_miRegisterModuleListener == null || onModuleToggle == null) return;
+        try
+        {
+            ParameterInfo[] ps = s_miRegisterModuleListener.GetParameters();
+            if (ps.Length == 1)
+            {
+                Delegate del = Delegate.CreateDelegate(ps[0].ParameterType, onModuleToggle.Target, onModuleToggle.Method);
+                s_miRegisterModuleListener.Invoke(null, new object[] { del });
+            }
+        }
+        catch { }
+    }
+
+    public static void TryRegisterModConfigPanel(string modId, Func<UnityEngine.Events.UnityAction, PanelController> creator)
+    {
+        EnsureResolved();
+        if (s_miRegisterModConfig == null || string.IsNullOrEmpty(modId) || creator == null) return;
+        try
+        {
+            s_miRegisterModConfig.Invoke(null, new object[] { modId, creator });
+        }
+        catch { }
     }
 
     public static void TryRegisterOpenHandler(Action<int> onOpenTab)
@@ -109,6 +164,22 @@ internal static class FarewellLoaderBridge
         EnsureResolved();
         if (s_miRefresh == null) return;
         try { s_miRefresh.Invoke(null, null); }
+        catch { }
+    }
+
+    public static string GetSyncedModsHash()
+    {
+        EnsureResolved();
+        if (s_miGetSyncedModsHash == null) return "";
+        try { return (s_miGetSyncedModsHash.Invoke(null, null) as string) ?? ""; }
+        catch { return ""; }
+    }
+
+    public static void RequestRestartGame()
+    {
+        EnsureResolved();
+        if (s_miRequestRestart == null) return;
+        try { s_miRequestRestart.Invoke(null, null); }
         catch { }
     }
 }

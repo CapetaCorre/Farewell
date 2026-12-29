@@ -507,14 +507,15 @@ internal sealed partial class ShaderBridge : IDisposable
         texOut = IntPtr.Zero;
         if (unk == IntPtr.Zero) return IntPtr.Zero;
 
+        // Unity 5.4 D3D11 entrega ID3D11Texture2D*; testa Texture2D antes de SRV para evitar warnings de QI no DXVK.
         IntPtr srv;
-        if (QueryInterface(unk, ref IID_ID3D11ShaderResourceView, out srv) >= 0 && srv != IntPtr.Zero)
+        if (QueryInterface(unk, ref IID_ID3D11Texture2D, out texOut) < 0 || texOut == IntPtr.Zero)
         {
-            return srv;
+            texOut = IntPtr.Zero;
+            if (QueryInterface(unk, ref IID_ID3D11ShaderResourceView, out srv) >= 0 && srv != IntPtr.Zero)
+                return srv;
+            return IntPtr.Zero;
         }
-
-        texOut = ResolveTexture2D(unk);
-        if (texOut == IntPtr.Zero) return IntPtr.Zero;
 
         D3D11_TEXTURE2D_DESC td;
         TexGetDesc(texOut, out td);
@@ -543,6 +544,7 @@ internal sealed partial class ShaderBridge : IDisposable
 
     static uint ResolveFormat(uint texFmt)
     {
+        if (texFmt == 9) return 10;  // R16G16B16A16_TYPELESS -> R16G16B16A16_FLOAT
         if (texFmt == 27) return 28; // R8G8B8A8_TYPELESS -> R8G8B8A8_UNORM
         if (texFmt == 90) return 87; // B8G8R8A8_TYPELESS -> B8G8R8A8_UNORM
         return texFmt;
@@ -748,6 +750,7 @@ internal sealed partial class ShaderBridge : IDisposable
     {
         temporalUnavailable = false;
         ReleaseTemporal();
+        ReleaseTextureScratch();
         Release(rtvWorld); Release(srvWorld); Release(texWorld);
         Release(rtvBloomA); Release(srvBloomA); Release(texBloomA);
         Release(rtvBloomB); Release(srvBloomB); Release(texBloomB);

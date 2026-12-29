@@ -220,7 +220,7 @@ void ComputeOcclusionAndGI(float2 uv, float centerDepth, float3 worldPos, float3
         {
             // SSGI Ray Marching adicional no hemisferio da normal (passos configuraveis)
             int rmSteps = clamp((int)(PostParams.w + 0.5), 4, 20);
-            int halfSteps = max(2, rmSteps / 2);
+            int halfSteps = max(2, rmSteps >> 1);
             float3 tangent = normalize(abs(worldNormal.y) < 0.9 ? cross(worldNormal, float3(0, 1, 0)) : cross(worldNormal, float3(1, 0, 0)));
             float3 bitangent = cross(worldNormal, tangent);
             float3 rayDirW = normalize(worldNormal + (tangent * c + bitangent * s) * 0.75);

@@ -28,6 +28,7 @@ internal sealed class PhotoReplayManager
 
     // Configuracoes sincronizaveis com LuzConfig / Menu.cs
     public KeyCode ToggleKey = KeyCode.F12;
+    public bool ReplayBufferEnabled = false;
     public bool DodgeTrailEnabled = true;
     public float DodgeTrailIntensity = 0.65f; // 0.1..1.0
     public float DodgeTrailDuration = 0.34f;  // 0.15..0.80s
@@ -235,7 +236,14 @@ internal sealed class PhotoReplayManager
     public PhotoReplayManager()
     {
         ActiveAuraColor = new Color(0.65f, 0.82f, 1.00f, 1f);
-        LastStatus = "Pronto (buffer 5s inativo fora de partida).";
+        LastStatus = "Pronto (replay 5s opt-in desligado; F12 captura normalmente).";
+    }
+
+    public void TrimForMemoryPressure()
+    {
+        ringHead = 0;
+        ringCount = 0;
+        nearbyParticleSystems.Clear();
     }
 
     public void Initialize(string baseDirectory)
@@ -386,8 +394,8 @@ internal sealed class PhotoReplayManager
             ExecuteImmediateRenderCapture(gameCam, skins);
         }
 
-        // Mantem as fitas de esquiva independentes; suspende o historico de 5s e varredura global de particulas em partida online/indisponivel
-        if (GameBridge.IsSoloMatchFast())
+        // Mantem as fitas de esquiva independentes; buffer de 5s e varredura global de particulas ficam opt-in.
+        if (ReplayBufferEnabled && GameBridge.IsSoloMatchFast())
         {
             UpdateLiveTrailHistories();
             RecordCurrentFrame(local);

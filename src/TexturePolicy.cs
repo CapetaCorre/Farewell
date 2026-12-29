@@ -22,7 +22,7 @@ internal static class TexturePolicy
 
     internal sealed class DDS
     {
-        public int width,height,block,mips;
+        public int width,height,block,mips,dxgiFormat;
         public byte[] data;
 
         public static DDS Read(Stream stream,long limit)
@@ -37,15 +37,30 @@ internal static class TexturePolicy
             d.width=BitConverter.ToInt32(header,16);
             d.height=BitConverter.ToInt32(header,12);
             int code=BitConverter.ToInt32(header,84);
-            d.block=code==0x31545844 ? 8 : code==0x35545844 ? 16 : 0;
+            long headerSize=128L;
+            if (code==0x31545844) { d.block=8; d.dxgiFormat=71; }
+            else if (code==0x35545844) { d.block=16; d.dxgiFormat=77; }
+            else if (code==0x30315844) // "DX10"
+            {
+                byte[] dx10=reader.ReadBytes(20);
+                if (dx10.Length!=20) throw new InvalidDataException("DDS DX10");
+                int fmt=BitConverter.ToInt32(dx10,0);
+                int dim=BitConverter.ToInt32(dx10,4);
+                int arr=BitConverter.ToInt32(dx10,12);
+                if (dim!=3 || arr<1) throw new InvalidDataException("DDS DX10 2D");
+                d.dxgiFormat=fmt;
+                if (fmt==70 || fmt==71 || fmt==72) d.block=8;
+                else if (fmt==76 || fmt==77 || fmt==78 || fmt==97 || fmt==98 || fmt==99) d.block=16;
+                headerSize=148L;
+            }
             if (d.block==0 || d.width<4 || d.height<4 || d.width>4096 || d.height>4096 ||
-                d.width%4!=0 || d.height%4!=0) throw new InvalidDataException("DDS DXT1/5");
+                d.width%4!=0 || d.height%4!=0) throw new InvalidDataException("DDS DXT1/5/BC7");
             d.mips=Math.Max(1,BitConverter.ToInt32(header,28));
             int levels=1;
             for(int n=Math.Max(d.width,d.height);n>1;n/=2) levels++;
             if (d.mips!=1 && d.mips!=levels) throw new InvalidDataException("DDS mip chain");
-            long bytes=d.mips==1 ? d.width*d.height/16*d.block : Bytes(d.width,d.height,d.block);
-            if (bytes!=stream.Length-128 || bytes>limit) throw new InvalidDataException("DDS size/budget");
+            long bytes=d.mips==1 ? ((long)d.width*d.height/16L)*d.block : Bytes(d.width,d.height,d.block);
+            if (bytes!=stream.Length-headerSize || bytes>limit) throw new InvalidDataException("DDS size/budget");
             d.data=reader.ReadBytes((int)bytes);
             if (d.data.Length!=bytes) throw new EndOfStreamException();
             return d;

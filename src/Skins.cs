@@ -101,6 +101,8 @@ internal sealed partial class SkinManager
         public Texture2D FallbackEmission;
         public Color? Tint;
         public string MeshStats;
+        public long EstimatedBytes;
+        public int LastUsedTick;
     }
 
     internal sealed class PlayableCloneTemplate
@@ -118,6 +120,9 @@ internal sealed partial class SkinManager
     static readonly Dictionary<string, PrewarmedSkinPackage> s_prewarmedCache = new Dictionary<string, PrewarmedSkinPackage>(StringComparer.OrdinalIgnoreCase);
     static readonly Dictionary<string, PlayableCloneTemplate> s_playableCache = new Dictionary<string, PlayableCloneTemplate>(StringComparer.OrdinalIgnoreCase);
     static readonly Dictionary<string, string> s_hashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    static int s_prewarmTick;
+    static long PrewarmSoftBudgetBytes { get { return IntPtr.Size == 8 ? (1024L * 1024L * 1024L) : (256L * 1024L * 1024L); } }
+    static int PrewarmMaxEntries { get { return IntPtr.Size == 8 ? 24 : 8; } }
     static bool s_playableScanned;
 
     sealed class CrossfadeGhostState
@@ -173,6 +178,8 @@ internal sealed partial class SkinManager
     sealed class ProxyBoneRig
     {
         public Transform PlayerTf;
+        public PlayerCharacter CachedOwner;
+        public bool OwnerResolved;
         public Transform[] ProxyBones;
         public Transform[] SourceBones;
         public string[] BoneNames;
@@ -1079,7 +1086,10 @@ internal sealed partial class SkinManager
 
         PrewarmedSkinPackage pkg;
         if (s_prewarmedCache.TryGetValue(cacheKey, out pkg))
+        {
+            pkg.LastUsedTick = ++s_prewarmTick;
             return pkg;
+        }
 
         // Reaproveita texturas ja carregadas da variante base (evita duplicar skin.png de 2K na VRAM!)
         PrewarmedSkinPackage basePkg = null;
@@ -1185,8 +1195,113 @@ internal sealed partial class SkinManager
         if (!hasObj && pkg.TexByName.Count == 0 && !pkg.Tint.HasValue)
             return null;
 
+        pkg.EstimatedBytes = EstimatePrewarmBytes(pkg);
+        pkg.LastUsedTick = ++s_prewarmTick;
         s_prewarmedCache[cacheKey] = pkg;
+        TrimPrewarmCache(cacheKey, PrewarmMaxEntries, PrewarmSoftBudgetBytes);
         return pkg;
+    }
+
+    static long EstimatePrewarmBytes(PrewarmedSkinPackage pkg)
+    {
+        long bytes = 0;
+        if (pkg.OwnedTextures != null)
+        {
+            for (int i = 0; i < pkg.OwnedTextures.Count; i++)
+            {
+                Texture2D t = pkg.OwnedTextures[i];
+                if (t != null)
+                    bytes += ((long)t.width * t.height * 4L * 4L) / 3L;
+            }
+        }
+        if (pkg.Parts != null)
+        {
+            for (int i = 0; i < pkg.Parts.Count; i++)
+            {
+                ObjSubmeshData part = pkg.Parts[i];
+                if (part == null) continue;
+                if (part.Vertices != null) bytes += part.Vertices.Length * 48L;
+                if (part.Triangles != null) bytes += part.Triangles.Length * 4L;
+            }
+        }
+        return bytes;
+    }
+
+    static void DestroyPrewarmPackage(PrewarmedSkinPackage p, string removingKey)
+    {
+        if (p == null) return;
+        if (p.SharedStaticMeshes != null)
+        {
+            for (int i = 0; i < p.SharedStaticMeshes.Length; i++)
+                if (p.SharedStaticMeshes[i] != null) UnityEngine.Object.Destroy(p.SharedStaticMeshes[i]);
+        }
+        if (p.OwnedTextures != null && p.OwnedTextures.Count > 0)
+        {
+            // Se a variante irma ainda compartilha TexByName, transfere posse das texturas para ela
+            PrewarmedSkinPackage sibling = null;
+            foreach (var kv in s_prewarmedCache)
+            {
+                if (!string.Equals(kv.Key, removingKey, StringComparison.OrdinalIgnoreCase) &&
+                    kv.Value != null && object.ReferenceEquals(kv.Value.TexByName, p.TexByName))
+                {
+                    sibling = kv.Value;
+                    break;
+                }
+            }
+            if (sibling != null)
+            {
+                if (sibling.OwnedTextures == null) sibling.OwnedTextures = new List<Texture2D>();
+                sibling.OwnedTextures.AddRange(p.OwnedTextures);
+                sibling.EstimatedBytes = EstimatePrewarmBytes(sibling);
+            }
+            else
+            {
+                for (int i = 0; i < p.OwnedTextures.Count; i++)
+                    if (p.OwnedTextures[i] != null) UnityEngine.Object.Destroy(p.OwnedTextures[i]);
+            }
+            p.OwnedTextures.Clear();
+        }
+    }
+
+    static int TrimPrewarmCache(string protectedKey, int maxEntries, long maxBytes)
+    {
+        int evicted = 0;
+        while (s_prewarmedCache.Count > 0)
+        {
+            long totalBytes = 0;
+            foreach (var kv in s_prewarmedCache)
+                totalBytes += kv.Value.EstimatedBytes;
+
+            if (s_prewarmedCache.Count <= maxEntries && totalBytes <= maxBytes)
+                break;
+
+            string oldestKey = null;
+            int oldestTick = int.MaxValue;
+            foreach (var kv in s_prewarmedCache)
+            {
+                if (!string.IsNullOrEmpty(protectedKey) &&
+                    (string.Equals(kv.Key, protectedKey, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(kv.Key, protectedKey + "|nobat", StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                if (kv.Value.LastUsedTick < oldestTick)
+                {
+                    oldestTick = kv.Value.LastUsedTick;
+                    oldestKey = kv.Key;
+                }
+            }
+            if (oldestKey == null) break;
+
+            PrewarmedSkinPackage victim = s_prewarmedCache[oldestKey];
+            s_prewarmedCache.Remove(oldestKey);
+            DestroyPrewarmPackage(victim, oldestKey);
+            evicted++;
+        }
+        return evicted;
+    }
+
+    public static int TrimPrewarmCacheForMemoryPressure(string keepSkinId, int targetEntries)
+    {
+        return TrimPrewarmCache(keepSkinId, Math.Max(1, targetEntries), 64L * 1024L * 1024L);
     }
 
     public static void ClearGlobalPrewarmCache()
@@ -2130,7 +2245,12 @@ internal sealed partial class SkinManager
         if (tm!=null && rig.Motion!=null)
         {
             SkinAnimPreset preset = tm.GetPreset(skinId);
-            PlayerCharacter owner=pTf.GetComponent<PlayerCharacter>();
+            if (!rig.OwnerResolved)
+            {
+                rig.CachedOwner = pTf.GetComponent<PlayerCharacter>();
+                rig.OwnerResolved = true;
+            }
+            PlayerCharacter owner = rig.CachedOwner;
             bool tired=owner && owner.Stats!=null && owner.Stats.MaxShield>0 && owner.Stats.ShieldPercentage<.25f;
             rig.Motion.Apply(rig.ProxyBones,animState,syncPhase,preset,tm.MotionWeight(preset),tired);
         }
@@ -3916,15 +4036,55 @@ internal sealed partial class SkinManager
         return null;
     }
 
+    static string GetThumbCachePath(string sourcePath, int maxDim)
+    {
+        try
+        {
+            string dir = Path.GetDirectoryName(sourcePath);
+            if (string.IsNullOrEmpty(dir)) return null;
+            string parent = Path.GetDirectoryName(dir);
+            if (string.IsNullOrEmpty(parent)) return null;
+            string cacheDir = Path.Combine(parent, "_thumbcache");
+            long ticks = File.GetLastWriteTimeUtc(sourcePath).Ticks;
+            ulong hash = 14695981039346656037UL;
+            string key = sourcePath.ToLowerInvariant() + "|" + maxDim + "|" + ticks;
+            for (int i = 0; i < key.Length; i++)
+            {
+                hash ^= key[i];
+                hash *= 1099511628211UL;
+            }
+            return Path.Combine(cacheDir, hash.ToString("x16") + ".png");
+        }
+        catch { return null; }
+    }
+
     static Texture2D LoadThumbnail(string path, int maxDim)
     {
         Texture2D full = null;
         Texture2D small = null;
         try
         {
+            string cachedPath = GetThumbCachePath(path, maxDim);
+            if (!string.IsNullOrEmpty(cachedPath) && File.Exists(cachedPath))
+            {
+                byte[] cbytes = File.ReadAllBytes(cachedPath);
+                small = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                if (small.LoadImage(cbytes, true))
+                {
+                    small.name = "fw_skin_thumb";
+                    small.wrapMode = TextureWrapMode.Clamp;
+                    small.filterMode = FilterMode.Bilinear;
+                    Texture2D hit = small;
+                    small = null;
+                    return hit;
+                }
+                UnityEngine.Object.Destroy(small);
+                small = null;
+            }
+
             byte[] bytes = File.ReadAllBytes(path);
             full = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            if (!full.LoadImage(bytes))
+            if (!full.LoadImage(bytes, false))
             {
                 UnityEngine.Object.Destroy(full);
                 full = null;
@@ -3932,8 +4092,10 @@ internal sealed partial class SkinManager
             }
             if (full.width <= maxDim && full.height <= maxDim)
             {
+                full.name = "fw_skin_thumb";
                 full.wrapMode = TextureWrapMode.Clamp;
                 full.filterMode = FilterMode.Bilinear;
+                full.Apply(false, true);
                 Texture2D ret = full;
                 full = null; // transfere posse para o chamador
                 return ret;
@@ -3953,7 +4115,24 @@ internal sealed partial class SkinManager
                     pixels[y * w + x] = full.GetPixelBilinear((x + 0.5f) / w, v);
             }
             small.SetPixels32(pixels);
+            if (!string.IsNullOrEmpty(cachedPath))
+            {
+                try
+                {
+                    small.Apply(false, false);
+                    byte[] encoded = small.EncodeToPNG();
+                    if (encoded != null && encoded.Length > 0)
+                    {
+                        string cacheDir = Path.GetDirectoryName(cachedPath);
+                        if (!string.IsNullOrEmpty(cacheDir) && !Directory.Exists(cacheDir))
+                            Directory.CreateDirectory(cacheDir);
+                        File.WriteAllBytes(cachedPath, encoded);
+                    }
+                }
+                catch { }
+            }
             small.Apply(false, true);
+            small.name = "fw_skin_thumb";
             small.wrapMode = TextureWrapMode.Clamp;
             small.filterMode = FilterMode.Bilinear;
             Texture2D result = small;
@@ -4006,13 +4185,15 @@ internal sealed partial class SkinManager
     {
         byte[] bytes = File.ReadAllBytes(path);
         var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true);
-        if (!tex.LoadImage(bytes))
+        if (!tex.LoadImage(bytes, true))
         {
             UnityEngine.Object.Destroy(tex);
             return null;
         }
+        tex.name = "fw_skin_" + Path.GetFileNameWithoutExtension(path);
         tex.wrapMode = TextureWrapMode.Repeat;
-        tex.filterMode = FilterMode.Bilinear;
+        tex.filterMode = FilterMode.Trilinear;
+        tex.anisoLevel = 8;
         return tex;
     }
 

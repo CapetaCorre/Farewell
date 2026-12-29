@@ -17,6 +17,22 @@ internal sealed class FarewellInputLock
     // prender o cursor em GameState_Main.Update. Não há setter público.
     static readonly FieldInfo cursorFlag = typeof(GameState_Main).GetField(
         "m_cursorLock", BindingFlags.Instance | BindingFlags.NonPublic);
+    static bool s_modalActive;
+    static bool s_menuOpen;
+    static int s_releaseUntilFrame = -1;
+
+    public static bool IsMenuOpen { get { return s_menuOpen; } }
+    public static bool IsBlockingGameplay
+    {
+        get { return s_modalActive || Time.frameCount <= s_releaseUntilFrame; }
+    }
+
+    public static bool IsInActiveGameplay()
+    {
+        var app = ApplicationManager.Instance;
+        return app != null && (app.State is GameState_Main);
+    }
+
     GameState_Main state;
     PlayerInput actions;
     EventSystem events;
@@ -27,6 +43,9 @@ internal sealed class FarewellInputLock
 
     public void Acquire(bool menuOpen)
     {
+        s_modalActive = true;
+        s_menuOpen = menuOpen;
+
         if (!held)
         {
             cursorMode = Cursor.lockState;
@@ -40,12 +59,25 @@ internal sealed class FarewellInputLock
         {
             ReleaseState();
             state = current;
-            if (state != null && cursorFlag != null && cursorFlag.FieldType == typeof(bool)
-                && !cursorFlag.IsInitOnly && (bool)cursorFlag.GetValue(state))
-            {
-                cursorFlag.SetValue(state, false);
-                restoreFlag = true;
-            }
+        }
+
+        // Em telas de menu fora da partida (MainMenu, LevelIntro, Load), nao desativa PlayerInput nem EventSystem globalmente.
+        if (current == null)
+        {
+            ReleaseActions();
+            ReleaseModules();
+            CursorLockMode nonGameTarget = menuOpen ? CursorLockMode.Confined : CursorLockMode.None;
+            if (Cursor.lockState != nonGameTarget) Cursor.lockState = nonGameTarget;
+            if (!Cursor.visible) Cursor.visible = true;
+            return;
+        }
+
+        // Re-verifica m_cursorLock a cada tick caso o jogo volte a ativa-lo.
+        if (state != null && cursorFlag != null && cursorFlag.FieldType == typeof(bool)
+            && !cursorFlag.IsInitOnly && (bool)cursorFlag.GetValue(state))
+        {
+            cursorFlag.SetValue(state, false);
+            restoreFlag = true;
         }
 
         // InControl lê ataques e navegação diretamente, fora do EventSystem.
@@ -60,6 +92,14 @@ internal sealed class FarewellInputLock
 
         // Manter EventSystem.current disponível para o PanelController do jogo.
         var active = EventSystem.current;
+        if (active != null && active.currentSelectedGameObject != null)
+        {
+            active.SetSelectedGameObject(null);
+        }
+        if (events != null && (!events || !events.isActiveAndEnabled))
+        {
+            ReleaseModules();
+        }
         if (active != events)
         {
             ReleaseModules();
@@ -111,6 +151,10 @@ internal sealed class FarewellInputLock
 
     public void Release()
     {
+        s_modalActive = false;
+        s_menuOpen = false;
+        s_releaseUntilFrame = Time.frameCount + 1;
+
         if (!held) return;
         ReleaseActions();
         ReleaseState();
@@ -118,5 +162,16 @@ internal sealed class FarewellInputLock
         Cursor.lockState = cursorMode;
         Cursor.visible = visible;
         held = false;
+    }
+
+    public void ValidateOrRelease(bool shouldHold)
+    {
+        if (!shouldHold)
+        {
+            Release();
+            return;
+        }
+        if (held && events != null && (!events || !events.isActiveAndEnabled))
+            ReleaseModules();
     }
 }

@@ -357,7 +357,8 @@ internal sealed class DualSenseDevice : InputDevice
     {
         if (hid != null)
         {
-            hid.SendOutput(0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 80, 220);
+            if (hid.IsConnected)
+                hid.SendOutput(0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 80, 220);
             hid.Dispose();
         }
     }
@@ -388,9 +389,14 @@ internal sealed class DualSenseHid : IDisposable
     readonly int outputLen;
     readonly bool isBt;
     readonly object stateLock = new object();
+    readonly object writeLock = new object();
+    readonly AutoResetEvent writeSignal = new AutoResetEvent(false);
+    byte[] pendingReport;
     DualSenseState state;
     volatile bool running;
+    bool disposed;
     Thread readThread;
+    Thread writeThread;
 
     public bool IsBluetooth { get { return isBt; } }
     public bool IsConnected { get { return running; } }
@@ -405,6 +411,8 @@ internal sealed class DualSenseHid : IDisposable
         running = true;
         readThread = new Thread(ReadLoop) { IsBackground = true, Name = "DualSenseHID" };
         readThread.Start();
+        writeThread = new Thread(WriteLoop) { IsBackground = true, Name = "DualSenseHID_Out" };
+        writeThread.Start();
     }
 
     public DualSenseState GetState()
@@ -528,10 +536,43 @@ internal sealed class DualSenseHid : IDisposable
                 report[77] = (byte)((crc >> 24) & 0xFF);
             }
 
-            uint written;
-            WriteFile(handle, report, (uint)len, out written, IntPtr.Zero);
+            lock (writeLock)
+            {
+                pendingReport = report;
+            }
+            try { writeSignal.Set(); } catch { }
         }
         catch { }
+    }
+
+    void WriteLoop()
+    {
+        while (running)
+        {
+            try { writeSignal.WaitOne(100); } catch { break; }
+            if (!running || handle == INVALID_HANDLE_VALUE) break;
+            byte[] report = null;
+            lock (writeLock)
+            {
+                report = pendingReport;
+                pendingReport = null;
+            }
+            if (report == null) continue;
+            try
+            {
+                uint written;
+                if (!WriteFile(handle, report, (uint)report.Length, out written, IntPtr.Zero))
+                {
+                    running = false;
+                    break;
+                }
+            }
+            catch
+            {
+                running = false;
+                break;
+            }
+        }
     }
 
     static uint ComputeBtCrc32(byte[] data, int length)
@@ -553,11 +594,15 @@ internal sealed class DualSenseHid : IDisposable
 
     public void Dispose()
     {
+        if (disposed) return;
+        disposed = true;
         running = false;
+        try { writeSignal.Set(); } catch { }
         if (handle != INVALID_HANDLE_VALUE)
         {
             CloseHandle(handle);
         }
+        try { writeSignal.Close(); } catch { }
     }
 
     public static DualSenseHid TryOpen()

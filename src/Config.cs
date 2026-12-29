@@ -7,6 +7,7 @@ internal sealed class LuzConfig
 {
     public bool VisualEnabled = true;
     public bool DisableVSync = true;
+    public bool EnableLithiumPatches = true;
 
     // 1. Oclusao & GI (0=Off, 1=SSAO, 2=GTAO, 3=HBAO+, 4=SSGI)
     public bool EnableAo = true;
@@ -133,13 +134,16 @@ internal sealed class LuzConfig
     public bool AuraTransformEnabled = true;
     public float AuraTransformIntensity = 1.0f;
     public KeyCode PhotoModeKey = KeyCode.F12;
+    public bool PhotoReplayBufferEnabled = false;
     public bool DodgeTrailEnabled = true;
     public float DodgeTrailIntensity = 0.65f;
     public float DodgeTrailDuration = 0.34f;
     public int DodgeTrailGhosts = 3;
 
     // 7. Gameplay, Acessórios & Sandbox Solo (Zero GVK)
-    public bool AllowInsertShortcut = false;
+    public int ConfigSchemaVersion = 2;
+    public bool AllowInsertShortcut = true;
+    public KeyCode MenuToggleKey = KeyCode.Insert;
     public bool AutoRealPauseSolo = true;
     public bool ShowGrimmHpNumbers = false;
     public bool ShowFloatingDamage = true;
@@ -209,6 +213,7 @@ internal sealed class LuzConfig
         AuraTransformEnabled = def.AuraTransformEnabled; AuraTransformIntensity = def.AuraTransformIntensity;
         PhotoModeKey = def.PhotoModeKey; DodgeTrailEnabled = def.DodgeTrailEnabled;
         DodgeTrailIntensity = def.DodgeTrailIntensity; DodgeTrailDuration = def.DodgeTrailDuration; DodgeTrailGhosts = def.DodgeTrailGhosts;
+        ConfigSchemaVersion = def.ConfigSchemaVersion; AllowInsertShortcut = def.AllowInsertShortcut; MenuToggleKey = def.MenuToggleKey;
         AutoRealPauseSolo = def.AutoRealPauseSolo; ShowGrimmHpNumbers = def.ShowGrimmHpNumbers; ShowFloatingDamage = def.ShowFloatingDamage;
         ActiveAccessories = def.ActiveAccessories;
         SoloGameSpeed = 1.0f; SoloGodMode = false; SoloInfiniteSpecial = false; SoloLowGravity = false; SoloAirJump = false;
@@ -229,6 +234,7 @@ internal sealed class LuzConfig
             {
                 "VisualEnabled=" + VisualEnabled,
                 "DisableVSync=" + DisableVSync,
+                "EnableLithiumPatches=" + EnableLithiumPatches,
                 "EnableAo=" + EnableAo,
                 "AoMode=" + AoMode,
                 "AoIntensity=" + AoIntensity.ToString("F3", inv),
@@ -329,11 +335,14 @@ internal sealed class LuzConfig
                 "AuraTransformEnabled=" + AuraTransformEnabled,
                 "AuraTransformIntensity=" + AuraTransformIntensity.ToString("F2", inv),
                 "PhotoModeKey=" + PhotoModeKey,
+                "PhotoReplayBufferEnabled=" + PhotoReplayBufferEnabled,
                 "DodgeTrailEnabled=" + DodgeTrailEnabled,
                 "DodgeTrailIntensity=" + DodgeTrailIntensity.ToString("F2", inv),
                 "DodgeTrailDuration=" + DodgeTrailDuration.ToString("F2", inv),
                 "DodgeTrailGhosts=" + DodgeTrailGhosts,
+                "ConfigSchemaVersion=" + ConfigSchemaVersion,
                 "AllowInsertShortcut=" + AllowInsertShortcut,
+                "MenuToggleKey=" + MenuToggleKey,
                 "AutoRealPauseSolo=" + AutoRealPauseSolo,
                 "ShowGrimmHpNumbers=" + ShowGrimmHpNumbers,
                 "ShowFloatingDamage=" + ShowFloatingDamage,
@@ -366,6 +375,7 @@ internal sealed class LuzConfig
         try
         {
             var inv = CultureInfo.InvariantCulture;
+            int loadedSchema = 1;
             foreach (string raw in File.ReadAllLines(path))
             {
                 int eq = raw.IndexOf('=');
@@ -377,6 +387,7 @@ internal sealed class LuzConfig
                 {
                     case "VisualEnabled": if (bool.TryParse(v, out b)) VisualEnabled = b; break;
                     case "DisableVSync": if (bool.TryParse(v, out b)) DisableVSync = b; break;
+                    case "EnableLithiumPatches": if (bool.TryParse(v, out b)) EnableLithiumPatches = b; break;
                     case "EnableAo": if (bool.TryParse(v, out b)) EnableAo = b; break;
                     case "AoMode": if (int.TryParse(v, out i)) AoMode = Mathf.Clamp(i, 0, 4); break;
                     case "AoIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) AoIntensity = f; break;
@@ -477,11 +488,14 @@ internal sealed class LuzConfig
                     case "AuraTransformEnabled": if (bool.TryParse(v, out b)) AuraTransformEnabled = b; break;
                     case "AuraTransformIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) AuraTransformIntensity = Mathf.Clamp(f, 0.0f, 2.0f); break;
                     case "PhotoModeKey": try { PhotoModeKey = (KeyCode)Enum.Parse(typeof(KeyCode), v, true); } catch { } break;
+                    case "PhotoReplayBufferEnabled": if (bool.TryParse(v, out b)) PhotoReplayBufferEnabled = b; break;
                     case "DodgeTrailEnabled": if (bool.TryParse(v, out b)) DodgeTrailEnabled = b; break;
                     case "DodgeTrailIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DodgeTrailIntensity = Mathf.Clamp(f, 0.1f, 1.0f); break;
                     case "DodgeTrailDuration": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DodgeTrailDuration = Mathf.Clamp(f, 0.15f, 0.80f); break;
                     case "DodgeTrailGhosts": if (int.TryParse(v, out i)) DodgeTrailGhosts = i <= 2 ? 2 : 3; break;
+                    case "ConfigSchemaVersion": if (int.TryParse(v, out i)) loadedSchema = i; break;
                     case "AllowInsertShortcut": if (bool.TryParse(v, out b)) AllowInsertShortcut = b; break;
+                    case "MenuToggleKey": try { MenuToggleKey = (KeyCode)Enum.Parse(typeof(KeyCode), v, true); } catch { } break;
                     case "AutoRealPauseSolo": if (bool.TryParse(v, out b)) AutoRealPauseSolo = b; break;
                     case "ShowGrimmHpNumbers": if (bool.TryParse(v, out b)) ShowGrimmHpNumbers = b; break;
                     case "ShowFloatingDamage": if (bool.TryParse(v, out b)) ShowFloatingDamage = b; break;
@@ -503,6 +517,15 @@ internal sealed class LuzConfig
                     case "EngineGrassWind": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineGrassWind = Mathf.Clamp(f, 0f, 2.0f); break;
                     case "EngineCameraShake": if (bool.TryParse(v, out b)) EngineCameraShake = b; break;
                 }
+            }
+            if (loadedSchema < 2)
+            {
+                AllowInsertShortcut = true;
+                ConfigSchemaVersion = 2;
+            }
+            else
+            {
+                ConfigSchemaVersion = loadedSchema;
             }
         }
         catch (Exception ex) { Debug.LogWarning("[Luz] Erro ao ler config: " + ex.Message); }

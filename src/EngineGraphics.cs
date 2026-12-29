@@ -145,7 +145,7 @@ internal sealed class EngineGraphics
                 cfg.EngineMaxLod = 0;
                 cfg.EngineTextureLimit = 0;
                 cfg.EngineAnisoMode = 2;
-                cfg.EngineMsaa = 4;
+                cfg.EngineMsaa = 0;
                 cfg.EnginePixelLights = 8;
                 cfg.EngineBlendWeights = 4;
                 cfg.EngineSoftVegetation = true;
@@ -242,6 +242,8 @@ internal sealed class EngineGraphics
         }
 
         int wantMsaa = cfg.EngineMsaa >= 8 ? 8 : (cfg.EngineMsaa >= 4 ? 4 : (cfg.EngineMsaa >= 2 ? 2 : 0));
+        if (cfg.VisualEnabled || (gameCam != null && gameCam.actualRenderingPath == RenderingPath.DeferredShading))
+            wantMsaa = 0;
         if (m_appMsaa != wantMsaa)
         {
             m_appMsaa = wantMsaa;

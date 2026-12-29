@@ -81,15 +81,60 @@ internal sealed class FarewellExtras : IDisposable
     readonly List<string> m_licensedLabels = new List<string>(8);
     bool m_defsScanned;
 
-    // Bot Parceiro IA Solo
-    GameObject m_botRoot;
-    Animation m_botAnim;
-    string m_botName = "";
-    float m_botAttackCooldown;
+    // Bot Parceiro IA Solo (Esquadrao de ate 3 parceiras opt-in)
+    public const int MaxBotPartners = 3;
+
+    sealed class BotPartnerSlot
+    {
+        public GameObject Root;
+        public Animation Anim;
+        public string HeroName = "";
+        public int CharacterIndex = -1;
+        public float AttackCooldown;
+        public string IdleClip;
+        public string RunClip;
+        public string AttackClip;
+        public int CurrentAnimMode = -1;
+        public GrimmCharacter CurrentTarget;
+    }
+
+    readonly BotPartnerSlot[] m_bots = new BotPartnerSlot[MaxBotPartners];
+
+    public FarewellExtras()
+    {
+        for (int i = 0; i < MaxBotPartners; i++)
+            m_bots[i] = new BotPartnerSlot();
+    }
 
     public bool IsSoloPauseActive { get { return m_pausedByEsc; } }
-    public bool HasActiveBot { get { return m_botRoot != null; } }
-    public string ActiveBotName { get { return m_botRoot != null ? m_botName : ""; } }
+    public int ActiveBotCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < MaxBotPartners; i++)
+                if (m_bots[i] != null && m_bots[i].Root != null) count++;
+            return count;
+        }
+    }
+    public bool HasActiveBot { get { return ActiveBotCount > 0; } }
+    public string ActiveBotName
+    {
+        get
+        {
+            for (int i = 0; i < MaxBotPartners; i++)
+                if (m_bots[i] != null && m_bots[i].Root != null)
+                    return m_bots[i].HeroName;
+            return "";
+        }
+    }
+
+    public string GetBotSlotName(int slotIndex)
+    {
+        if (slotIndex < 0 || slotIndex >= MaxBotPartners) return "";
+        BotPartnerSlot s = m_bots[slotIndex];
+        return (s != null && s.Root != null) ? (s.HeroName ?? "") : "";
+    }
 
     public List<string> GetLicensedCharacterNames()
     {
@@ -188,14 +233,14 @@ internal sealed class FarewellExtras : IDisposable
         if (!isSolo || local == null || local.IsDead)
         {
             RestoreSandboxOverrides();
-            if (!isSolo && m_botRoot != null)
-                ClearBotPartner();
+            if (!isSolo && HasActiveBot)
+                ClearAllBotPartners();
             return;
         }
 
         UpdateSoloSandbox(cfg, local, photoModeActive);
-        if (m_botRoot != null && !m_pausedByEsc && !photoModeActive)
-            UpdateBotPartnerAI(local);
+        if (HasActiveBot && !m_pausedByEsc && !photoModeActive)
+            UpdateAllBotPartnersAI(local);
     }
 
     void UpdateSoloRealPause(LuzConfig cfg, bool isSolo, bool photoModeActive, bool farewellMenuOpen)
@@ -207,7 +252,9 @@ internal sealed class FarewellExtras : IDisposable
             return;
         }
 
-        bool shouldFreeze = cfg.AutoRealPauseSolo && isSolo && (IsEscPausePanelOpen() || farewellMenuOpen);
+        ApplicationManager app = ApplicationManager.Instance;
+        bool inMainGameplay = app != null && (app.State is GameState_Main);
+        bool shouldFreeze = inMainGameplay && cfg.AutoRealPauseSolo && isSolo && (IsEscPausePanelOpen() || farewellMenuOpen);
         if (shouldFreeze)
         {
             if (!m_pausedByEsc)
@@ -827,14 +874,31 @@ internal sealed class FarewellExtras : IDisposable
         return activated > 0;
     }
 
-    // ---- Bot Parceiro IA Solo Leve (Clone Visual Independente + Combate Real contra Grimm) ----
+    // ---- Bot Parceiro IA Solo Leve (Esquadrao de ate 3 Aliadas + Combate Real contra Grimm) ----
+
+    static Vector3 GetSlotFormationOffset(int slotIndex, Transform playerTf)
+    {
+        if (slotIndex == 0) return -playerTf.forward * 1.9f + playerTf.right * 1.6f;
+        if (slotIndex == 1) return -playerTf.forward * 1.9f - playerTf.right * 1.6f;
+        return -playerTf.forward * 3.1f;
+    }
 
     public bool SpawnOrReplaceBotPartnerSolo(int characterIndex, PlayerCharacter local, out string msg)
     {
+        return SpawnOrReplaceBotInSlotSolo(0, characterIndex, local, out msg);
+    }
+
+    public bool SpawnOrReplaceBotInSlotSolo(int slotIndex, int characterIndex, PlayerCharacter local, out string msg)
+    {
         msg = "";
+        if (slotIndex < 0 || slotIndex >= MaxBotPartners)
+        {
+            msg = "Slot de parceira inválido.";
+            return false;
+        }
         if (!GameBridge.IsSoloMatchFast() || local == null)
         {
-            msg = "Entre em uma partida solo para invocar um Parceiro IA.";
+            msg = "Entre em uma partida solo para invocar uma Parceira IA.";
             return false;
         }
 
@@ -849,7 +913,7 @@ internal sealed class FarewellExtras : IDisposable
         PlayableCharacterDefinition def = m_licensedDefs[idx];
         string heroName = m_licensedLabels[idx];
 
-        ClearBotPartner();
+        RemoveBotSlot(slotIndex);
 
         try
         {
@@ -859,8 +923,8 @@ internal sealed class FarewellExtras : IDisposable
                 return false;
             }
 
-            Vector3 spawnPos = local.transform.position - local.transform.forward * 2.2f + local.transform.right * 1.4f;
-            GameObject bot = new GameObject("Farewell_SoloBot_" + heroName);
+            Vector3 spawnPos = local.transform.position + GetSlotFormationOffset(slotIndex, local.transform) + Vector3.up * 0.1f;
+            GameObject bot = new GameObject("Farewell_SoloBot_" + slotIndex + "_" + heroName);
             bot.transform.position = spawnPos;
             bot.transform.rotation = local.transform.rotation;
 
@@ -897,88 +961,202 @@ internal sealed class FarewellExtras : IDisposable
                 def.Prefab.gameObject.SetActive(wasPrefabActive);
             }
 
-            m_botRoot = bot;
-            m_botName = heroName;
-            m_botAnim = visualModel != null ? visualModel.GetComponentInChildren<Animation>(true) : null;
-            PlayBotAnim(false, false);
+            BotPartnerSlot slot = m_bots[slotIndex];
+            slot.Root = bot;
+            slot.HeroName = heroName;
+            slot.CharacterIndex = idx;
+            slot.AttackCooldown = 0.15f * slotIndex;
+            slot.Anim = visualModel != null ? visualModel.GetComponentInChildren<Animation>(true) : null;
+            slot.CurrentAnimMode = -1;
+            slot.CurrentTarget = null;
+            CacheBotSlotAnimations(slot);
+            PlayBotSlotAnim(slot, false, false);
 
-            msg = "Parceira IA invocada: " + heroName + "!";
+            msg = "Parceira IA #" + (slotIndex + 1) + " invocada: " + heroName + "!";
             return true;
         }
         catch (Exception ex)
         {
-            ClearBotPartner();
+            RemoveBotSlot(slotIndex);
             msg = "Erro ao criar Bot IA: " + ex.Message;
             return false;
         }
     }
 
-    public void ClearBotPartner()
+    public bool SpawnFullTeamSquadSolo(PlayerCharacter local, out string msg)
     {
-        if (m_botRoot != null)
+        msg = "";
+        if (!GameBridge.IsSoloMatchFast() || local == null)
         {
-            UnityEngine.Object.Destroy(m_botRoot);
-            m_botRoot = null;
+            msg = "Entre em uma partida solo para invocar a equipe.";
+            return false;
         }
-        m_botAnim = null;
-        m_botName = "";
+
+        EnsureCharacterDefsScanned();
+        if (m_licensedDefs.Count < 2)
+        {
+            msg = "Catálogo de personagens insuficiente.";
+            return false;
+        }
+
+        string localKey = SkinManager.DetectCharacterKey(local);
+        bool preferJnpr = string.Equals(localKey, "Jaune", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(localKey, "Nora", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(localKey, "Pyrrha", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(localKey, "Ren", StringComparison.OrdinalIgnoreCase);
+
+        List<int> picks = new List<int>(3);
+        int teamStart = (preferJnpr && m_licensedLabels.Count >= 8) ? 4 : 0;
+        int teamEnd = Mathf.Min(m_licensedLabels.Count, teamStart + 4);
+        for (int i = teamStart; i < teamEnd && picks.Count < MaxBotPartners; i++)
+        {
+            if (!string.Equals(m_licensedLabels[i], localKey, StringComparison.OrdinalIgnoreCase))
+                picks.Add(i);
+        }
+        for (int i = 0; i < m_licensedLabels.Count && picks.Count < MaxBotPartners; i++)
+        {
+            if (!string.Equals(m_licensedLabels[i], localKey, StringComparison.OrdinalIgnoreCase) && !picks.Contains(i))
+                picks.Add(i);
+        }
+
+        ClearAllBotPartners();
+        int spawned = 0;
+        for (int s = 0; s < picks.Count && s < MaxBotPartners; s++)
+        {
+            string dummy;
+            if (SpawnOrReplaceBotInSlotSolo(s, picks[s], local, out dummy))
+                spawned++;
+        }
+
+        msg = spawned > 0
+            ? ("Equipe invocada (" + spawned + " parceiras IA)!")
+            : "Não foi possível invocar a equipe.";
+        return spawned > 0;
     }
 
-    void UpdateBotPartnerAI(PlayerCharacter local)
+    public void RemoveBotSlot(int slotIndex)
     {
-        if (m_botRoot == null || local == null) return;
+        if (slotIndex < 0 || slotIndex >= MaxBotPartners) return;
+        BotPartnerSlot slot = m_bots[slotIndex];
+        if (slot == null) return;
+        if (slot.Root != null)
+        {
+            UnityEngine.Object.Destroy(slot.Root);
+            slot.Root = null;
+        }
+        slot.Anim = null;
+        slot.HeroName = "";
+        slot.CharacterIndex = -1;
+        slot.IdleClip = null;
+        slot.RunClip = null;
+        slot.AttackClip = null;
+        slot.CurrentAnimMode = -1;
+        slot.CurrentTarget = null;
+    }
+
+    public void ClearBotPartner()
+    {
+        ClearAllBotPartners();
+    }
+
+    public void ClearAllBotPartners()
+    {
+        for (int i = 0; i < MaxBotPartners; i++)
+            RemoveBotSlot(i);
+    }
+
+    static void CacheBotSlotAnimations(BotPartnerSlot slot)
+    {
+        if (slot == null || slot.Anim == null) return;
+        slot.IdleClip = null;
+        slot.RunClip = null;
+        slot.AttackClip = null;
+
+        foreach (AnimationState st in slot.Anim)
+        {
+            if (st == null || string.IsNullOrEmpty(st.name)) continue;
+            string n = st.name.ToLowerInvariant();
+            if (slot.AttackClip == null && (n.Contains("attack") || n.Contains("heavy") || n.Contains("light") || n.Contains("combo")))
+                slot.AttackClip = st.name;
+            else if (slot.RunClip == null && (n.Contains("run") || n.Contains("sprint") || n.Contains("jog")))
+                slot.RunClip = st.name;
+            else if (slot.IdleClip == null && n.Contains("idle"))
+                slot.IdleClip = st.name;
+        }
+    }
+
+    void UpdateAllBotPartnersAI(PlayerCharacter local)
+    {
+        if (local == null) return;
         float dt = Time.deltaTime;
         if (dt <= 0.0001f) return;
 
-        Vector3 botPos = m_botRoot.transform.position;
+        for (int i = 0; i < MaxBotPartners; i++)
+        {
+            BotPartnerSlot slot = m_bots[i];
+            if (slot != null && slot.Root != null)
+                UpdateBotSlotAI(i, slot, local, dt);
+        }
+    }
+
+    void UpdateBotSlotAI(int slotIndex, BotPartnerSlot slot, PlayerCharacter local, float dt)
+    {
+        Vector3 botPos = slot.Root.transform.position;
         Vector3 playerPos = local.transform.position;
+        Vector3 formationOffset = GetSlotFormationOffset(slotIndex, local.transform);
 
         // Se o jogador se distanciou demais (> 26m), teleporta o bot para perto
         if ((playerPos - botPos).sqrMagnitude > 26f * 26f)
         {
-            botPos = playerPos - local.transform.forward * 2.2f + Vector3.up * 0.1f;
-            m_botRoot.transform.position = botPos;
+            botPos = playerPos + formationOffset + Vector3.up * 0.1f;
+            slot.Root.transform.position = botPos;
         }
 
-        // Busca o Grimm vivo mais proximo em um raio de 16m do jogador
-        GrimmCharacter targetGrimm = FindNearestGrimm(playerPos, 16f);
+        GrimmCharacter targetGrimm = FindTargetGrimmForSlot(slotIndex, playerPos, botPos, 18f);
+        slot.CurrentTarget = targetGrimm;
         bool moving = false;
         bool attacking = false;
 
-        if (m_botAttackCooldown > 0f)
-            m_botAttackCooldown -= dt;
+        if (slot.AttackCooldown > 0f)
+            slot.AttackCooldown -= dt;
 
         if (targetGrimm != null)
         {
+            // Espalha os bots em angulos diferentes ao redor do Grimm para nao empilharem
+            float angleRad = slotIndex * 2.094395f;
+            Vector3 flankPoint = targetGrimm.transform.position + new Vector3(Mathf.Cos(angleRad), 0f, Mathf.Sin(angleRad)) * 1.45f;
             Vector3 toEnemy = targetGrimm.transform.position - botPos;
             toEnemy.y = 0f;
-            float dist = toEnemy.magnitude;
+            float enemyDist = toEnemy.magnitude;
+
+            Vector3 toFlank = flankPoint - botPos;
+            toFlank.y = 0f;
 
             if (toEnemy.sqrMagnitude > 0.01f)
             {
                 Quaternion wantRot = Quaternion.LookRotation(toEnemy.normalized, Vector3.up);
-                m_botRoot.transform.rotation = Quaternion.Slerp(m_botRoot.transform.rotation, wantRot, dt * 11f);
+                slot.Root.transform.rotation = Quaternion.Slerp(slot.Root.transform.rotation, wantRot, dt * 11f);
             }
 
-            if (dist > 2.15f)
+            if (enemyDist > 2.25f)
             {
                 moving = true;
-                botPos += toEnemy.normalized * (7.4f * dt);
+                Vector3 moveDir = toFlank.sqrMagnitude > 0.05f ? toFlank.normalized : toEnemy.normalized;
+                botPos += moveDir * (7.5f * dt);
             }
             else
             {
                 attacking = true;
-                if (m_botAttackCooldown <= 0f)
+                if (slot.AttackCooldown <= 0f)
                 {
-                    m_botAttackCooldown = 0.62f;
+                    slot.AttackCooldown = 0.62f;
                     DealBotDamageToGrimm(targetGrimm);
                 }
             }
         }
         else
         {
-            // Segue o jogador mantendo ~2.4m de distancia lateral
-            Vector3 followAnchor = playerPos - local.transform.forward * 1.8f + local.transform.right * 1.5f;
+            Vector3 followAnchor = playerPos + formationOffset;
             Vector3 toFollow = followAnchor - botPos;
             toFollow.y = 0f;
             float dist = toFollow.magnitude;
@@ -988,37 +1166,46 @@ internal sealed class FarewellExtras : IDisposable
                 float spd = Mathf.Clamp(dist * 3.2f, 3.0f, 8.2f);
                 botPos += toFollow.normalized * (spd * dt);
                 Quaternion wantRot = Quaternion.LookRotation(toFollow.normalized, Vector3.up);
-                m_botRoot.transform.rotation = Quaternion.Slerp(m_botRoot.transform.rotation, wantRot, dt * 9f);
+                slot.Root.transform.rotation = Quaternion.Slerp(slot.Root.transform.rotation, wantRot, dt * 9f);
             }
         }
 
-        // Snap leve ao chao via Raycast curto
         RaycastHit hit;
         if (Physics.Raycast(botPos + Vector3.up * 1.8f, Vector3.down, out hit, 6f))
             botPos.y = Mathf.Lerp(botPos.y, hit.point.y, dt * 16f);
         else
             botPos.y = Mathf.Lerp(botPos.y, playerPos.y, dt * 8f);
 
-        m_botRoot.transform.position = botPos;
-        PlayBotAnim(moving, attacking);
+        slot.Root.transform.position = botPos;
+        PlayBotSlotAnim(slot, moving, attacking);
     }
 
-    GrimmCharacter FindNearestGrimm(Vector3 origin, float maxRadius)
+    GrimmCharacter FindTargetGrimmForSlot(int slotIndex, Vector3 playerPos, Vector3 botPos, float maxRadius)
     {
         GameManager gm = GameBridge.GameManager;
         List<BaseEntity> entities = gm != null ? gm.Entities : null;
         if (entities == null) return null;
 
         GrimmCharacter best = null;
-        float bestSqr = maxRadius * maxRadius;
+        float bestScore = float.MaxValue;
+        float maxPlayerSqr = maxRadius * maxRadius;
+
         for (int i = 0; i < entities.Count; i++)
         {
             GrimmCharacter g = entities[i] as GrimmCharacter;
             if (g == null || g.IsDead || !g.gameObject.activeInHierarchy) continue;
-            float d2 = (g.transform.position - origin).sqrMagnitude;
-            if (d2 < bestSqr)
+            if ((g.transform.position - playerPos).sqrMagnitude > maxPlayerSqr) continue;
+
+            float score = (g.transform.position - botPos).sqrMagnitude;
+            for (int prev = 0; prev < slotIndex; prev++)
             {
-                bestSqr = d2;
+                if (m_bots[prev] != null && m_bots[prev].Root != null && m_bots[prev].CurrentTarget == g)
+                    score += 36f; // Prefere distribuir alvos diferentes entre os bots quando houver varios Grimm
+            }
+
+            if (score < bestScore)
+            {
+                bestScore = score;
                 best = g;
             }
         }
@@ -1038,7 +1225,6 @@ internal sealed class FarewellExtras : IDisposable
             PlayerCharacter lp = gm != null ? gm.LocalPlayer : null;
             try
             {
-                // Finaliza o Grimm limpamente pela rotina oficial de eventos do jogo se HP zerou
                 if (gm != null && lp != null)
                     gm.EntityKilled(grimm, lp, new List<BaseEntity>(0), null);
             }
@@ -1046,36 +1232,18 @@ internal sealed class FarewellExtras : IDisposable
         }
     }
 
-    void PlayBotAnim(bool moving, bool attacking)
+    static void PlayBotSlotAnim(BotPartnerSlot slot, bool moving, bool attacking)
     {
-        if (m_botAnim == null) return;
-        string bestClip = null;
+        if (slot == null || slot.Anim == null) return;
+        int mode = attacking ? 2 : (moving ? 1 : 0);
+        string bestClip = mode == 2 ? slot.AttackClip : (mode == 1 ? slot.RunClip : slot.IdleClip);
+        if (string.IsNullOrEmpty(bestClip)) return;
 
-        foreach (AnimationState st in m_botAnim)
+        if (slot.CurrentAnimMode != mode || !slot.Anim.IsPlaying(bestClip))
         {
-            if (st == null) continue;
-            string n = st.name.ToLowerInvariant();
-            if (attacking && (n.Contains("attack") || n.Contains("heavy") || n.Contains("light") || n.Contains("combo")))
-            {
-                bestClip = st.name;
-                break;
-            }
-            if (!attacking && moving && (n.Contains("run") || n.Contains("sprint") || n.Contains("jog")))
-            {
-                bestClip = st.name;
-                break;
-            }
-            if (!attacking && !moving && n.Contains("idle"))
-            {
-                bestClip = st.name;
-                break;
-            }
-        }
-
-        if (!string.IsNullOrEmpty(bestClip) && !m_botAnim.IsPlaying(bestClip))
-        {
-            m_botAnim[bestClip].wrapMode = attacking ? WrapMode.Once : WrapMode.Loop;
-            m_botAnim.CrossFade(bestClip, 0.14f);
+            slot.CurrentAnimMode = mode;
+            slot.Anim[bestClip].wrapMode = attacking ? WrapMode.Once : WrapMode.Loop;
+            slot.Anim.CrossFade(bestClip, 0.14f);
         }
     }
 
@@ -1083,7 +1251,7 @@ internal sealed class FarewellExtras : IDisposable
     {
         ReleaseSoloPause();
         RestoreSandboxOverrides();
-        ClearBotPartner();
+        ClearAllBotPartners();
         ClearPopups();
         m_grimmCount = 0;
     }

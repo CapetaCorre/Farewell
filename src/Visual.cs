@@ -164,6 +164,11 @@ internal sealed class Visual
         return postFx && postFx.ReloadShader();
     }
 
+    public void TrimTexturesForMemoryPressure()
+    {
+        if (postFx) postFx.TrimTexturesForMemoryPressure();
+    }
+
     public bool HasActiveGlass
     {
         get { return postFx && postFx.HasActiveGlass; }
@@ -405,8 +410,7 @@ internal sealed class Visual
             ao.enabled = oldAoEnabled;
             ao = null;
         }
-        QualitySettings.lodBias = oldLodBias;
-        QualitySettings.maximumLODLevel = oldMaxLod;
+        // lodBias e maximumLODLevel sao gerenciados exclusivamente por EngineGraphics.
         QualitySettings.shadowDistance = oldShadowDist;
         QualitySettings.shadowCascades = oldShadowCascades;
         QualitySettings.shadowResolution = oldShadowRes;
@@ -908,6 +912,11 @@ internal sealed class LuzPostFX : MonoBehaviour
     public bool ReloadShader()
     {
         return bridge != null && bridge.RequestReload();
+    }
+
+    public void TrimTexturesForMemoryPressure()
+    {
+        upscaler.TrimForMemoryPressure();
     }
 
     void EnsureRenderTextures(int w, int h)

@@ -11,6 +11,7 @@ internal sealed class TextureUpscaler
         public Texture2D source;
         public Texture output;
         public readonly List<Material> materials = new List<Material>();
+        public string shaderName;
         public int aniso;
         public float rank;
         public bool hero, attempted;
@@ -19,12 +20,14 @@ internal sealed class TextureUpscaler
     readonly Dictionary<int,Entry> cache=new Dictionary<int,Entry>();
     readonly Dictionary<Material,Texture> originals=new Dictionary<Material,Texture>();
     readonly Dictionary<Material,Texture> installed=new Dictionary<Material,Texture>();
+    readonly Dictionary<string,string> ddsIndex=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
+    readonly HashSet<string> dumpedFiles=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     readonly List<Entry> queue=new List<Entry>();
     readonly Queue<Entry> dump=new Queue<Entry>();
     Renderer[] renderers;
     int scan, mode=-1, budget, scene, generation, lastFrame=-1;
     float refresh;
-    bool export;
+    bool export, ddsIndexed;
     long used;
     Entry pending;
     RenderTexture staging, target;
@@ -53,7 +56,37 @@ internal sealed class TextureUpscaler
             Free(e.output);
         }
         cache.Clear(); queue.Clear(); dump.Clear();
+        ddsIndex.Clear(); dumpedFiles.Clear(); ddsIndexed=false;
         used=0; scan=0; mode=-1; renderers=null; refresh=0; export=false;
+    }
+
+    public void TrimForMemoryPressure()
+    {
+        if (used <= 0 && cache.Count == 0) return;
+        int prevMode = mode;
+        Clear();
+        if (prevMode == 0) refresh = float.PositiveInfinity;
+    }
+
+    void EnsureDdsIndex()
+    {
+        if (ddsIndexed) return;
+        ddsIndexed = true;
+        ddsIndex.Clear();
+        if (string.IsNullOrEmpty(root)) return;
+        string dir = Path.Combine(root, "Textures");
+        if (!Directory.Exists(dir)) return;
+        try
+        {
+            string[] files = Directory.GetFiles(dir, "*.dds");
+            for (int i = 0; i < files.Length; i++)
+            {
+                string key = Path.GetFileNameWithoutExtension(files[i]);
+                if (!string.IsNullOrEmpty(key) && !ddsIndex.ContainsKey(key))
+                    ddsIndex[key] = files[i];
+            }
+        }
+        catch { }
     }
 
     static string SafeName(Texture t)
@@ -76,6 +109,7 @@ internal sealed class TextureUpscaler
         output.anisoLevel=16;
         output.filterMode=FilterMode.Trilinear;
         output.wrapMode=e.source.wrapMode;
+        output.mipMapBias=-0.35f;
         e.output=output; used+=bytes;
         foreach(Material m in e.materials) Bind(e,m);
     }
@@ -96,14 +130,16 @@ internal sealed class TextureUpscaler
             if (!t || t.width<64 || t.height<64 || t.width>1024 || t.height>1024) continue;
             Texture current;
             if(installed.TryGetValue(m,out current) && current==t) continue;
+            if (string.IsNullOrEmpty(t.name)) continue;
             string n=t.name.ToLowerInvariant();
-            if (n.Contains("normal") || n.Contains("lightmap") || n.Contains("bump") ||
+            if (n.StartsWith("fw_skin_") || n.StartsWith("fw_acc_") ||
+                n.Contains("normal") || n.Contains("lightmap") || n.Contains("bump") ||
                 n.EndsWith("_n") || n.EndsWith("_nrm") || n.Contains("cubemap")) continue;
             Entry e;
             int id=t.GetInstanceID();
             if (!cache.TryGetValue(id,out e))
             {
-                e=new Entry {source=t, aniso=t.anisoLevel, rank=float.MaxValue};
+                e=new Entry {source=t, shaderName=m.shader.name, aniso=t.anisoLevel, rank=float.MaxValue};
                 cache.Add(id,e);
                 t.anisoLevel=16;
             }
@@ -125,20 +161,25 @@ internal sealed class TextureUpscaler
             if(!e.attempted && mode>0 && (mode!=1 || e.hero)) queue.Add(e);
         }
         queue.Sort(delegate(Entry a,Entry b){return b.rank.CompareTo(a.rank);});
-        export=false; renderers=null; refresh=Time.realtimeSinceStartup+8f;
+        export=false; renderers=null;
+        // No modo 0 evita FindObjectsOfType<Renderer>() periodico apos aplicar aniso inicial da cena.
+        refresh=(mode==0) ? float.PositiveInfinity : (Time.realtimeSinceStartup+15f);
     }
 
     bool TryPack(Entry e)
     {
         string name=SafeName(e.source);
         if(name==null) return false;
-        string path=Path.Combine(Path.Combine(root,"Textures"),name+".dds");
-        if(!File.Exists(path)) return false;
+        EnsureDdsIndex();
+        string path;
+        if(!ddsIndex.TryGetValue(name, out path)) return false;
         Texture2D t=null;
         try
         {
             TexturePolicy.DDS d;
             using(FileStream s=File.OpenRead(path)) d=TexturePolicy.DDS.Read(s,budget*1048576L-used);
+            if(d.dxgiFormat==97 || d.dxgiFormat==98 || d.dxgiFormat==99)
+                throw new InvalidDataException("BC7 requer PoC M3");
             t=new Texture2D(d.width,d.height,d.block==8 ? TextureFormat.DXT1 : TextureFormat.DXT5,d.mips>1);
             t.LoadRawTextureData(d.data);
             t.Apply(false,true);
@@ -188,7 +229,7 @@ internal sealed class TextureUpscaler
         Directory.CreateDirectory(folder);
         int w=e.source.width,h=e.source.height;
         RenderTexture active=RenderTexture.active;
-        RenderTexture tmp=RenderTexture.GetTemporary(w,h,0,RenderTextureFormat.ARGB32);
+        RenderTexture tmp=RenderTexture.GetTemporary(w,h,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
         Texture2D cpu=null;
         try
         {
@@ -196,8 +237,29 @@ internal sealed class TextureUpscaler
             cpu=new Texture2D(w,h,TextureFormat.RGBA32,false);
             cpu.ReadPixels(new Rect(0,0,w,h),0,0,false);
             cpu.Apply(false,false);
-            File.WriteAllBytes(Path.Combine(folder,name+".png"),cpu.EncodeToPNG());
-            File.AppendAllText(Path.Combine(folder,"manifest.tsv"),name+"\t"+w+"\t"+h+"\t"+e.source.GetInstanceID()+"\n");
+            Color32[] px=cpu.GetPixels32();
+            ulong hash=14695981039346656037UL;
+            bool hasAlpha=false;
+            int hashSamples=Math.Min(px.Length,1024);
+            for(int i=0;i<hashSamples;i++)
+            {
+                Color32 c=px[i];
+                hash=(hash^c.r)*1099511628211UL;
+                hash=(hash^c.g)*1099511628211UL;
+                hash=(hash^c.b)*1099511628211UL;
+                hash=(hash^c.a)*1099511628211UL;
+            }
+            for(int i=0;i<px.Length;i++)
+            {
+                if(px[i].a<250) { hasAlpha=true; break; }
+            }
+            string hashHex=hash.ToString("x16");
+            string fileBase=dumpedFiles.Add(name) ? name : (name+"_"+hashHex.Substring(0,8));
+            File.WriteAllBytes(Path.Combine(folder,fileBase+".png"),cpu.EncodeToPNG());
+            string sh=string.IsNullOrEmpty(e.shaderName) ? "unknown" : e.shaderName.Replace('\t',' ');
+            File.AppendAllText(Path.Combine(folder,"manifest.tsv"),
+                fileBase+"\t"+w+"\t"+h+"\t"+e.source.GetInstanceID()+"\t"+hashHex+"\t"+
+                e.source.wrapMode+"\t"+(hasAlpha?"1":"0")+"\t"+(e.hero?"1":"0")+"\t"+sh+"\n");
         }
         finally
         {
@@ -231,7 +293,8 @@ internal sealed class TextureUpscaler
                 cfg.DumpSceneTextures=false;
                 string folder=Path.Combine(root,"TextureDump");
                 Directory.CreateDirectory(folder);
-                File.WriteAllText(Path.Combine(folder,"manifest.tsv"),"name\twidth\theight\tinstanceID\n");
+                dumpedFiles.Clear();
+                File.WriteAllText(Path.Combine(folder,"manifest.tsv"),"name\twidth\theight\tinstanceID\thash\twrapMode\thasAlpha\tisHero\tshader\n");
                 dump.Clear(); export=true; renderers=null; refresh=0;
             }
             if(dump.Count>0)

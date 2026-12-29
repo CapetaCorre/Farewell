@@ -7,9 +7,53 @@ internal sealed partial class ShaderBridge
     // A single job holds native pointers only while the owner keeps both RTs alive.
     readonly object textureLock = new object();
     readonly IntPtr[] textureViews = new IntPtr[2], textureOutputs = new IntPtr[2];
+    uint scratchW, scratchH;
     IntPtr inputPtr, outputPtr;
     int jobWidth, jobHeight, jobState;
     public bool HasCNN { get { return cnn != null && cnn[6] != IntPtr.Zero; } }
+
+    void ReleaseTextureScratch()
+    {
+        ReleaseCNN(textureViews);
+        ReleaseCNN(textureOutputs);
+        scratchW = 0;
+        scratchH = 0;
+    }
+
+    bool EnsureTextureScratch(uint w, uint h)
+    {
+        if (scratchW == w && scratchH == h && textureViews[0] != IntPtr.Zero && textureViews[1] != IntPtr.Zero)
+            return true;
+        ReleaseTextureScratch();
+        var td = new D3D11_TEXTURE2D_DESC
+        {
+            Width = w, Height = h, MipLevels = 1, ArraySize = 1,
+            Format = DXGI_FORMAT_R16G16B16A16_FLOAT,
+            SampleDesc = new DXGI_SAMPLE_DESC { Count = 1 }, BindFlags = 8 | 128
+        };
+        for (int i = 0; i < 2; i++)
+        {
+            IntPtr tex;
+            if (CreateTexture2D(device, ref td, IntPtr.Zero, out tex) < 0)
+            {
+                ReleaseTextureScratch();
+                return false;
+            }
+            try
+            {
+                if (CreateShaderResourceView(device, tex, IntPtr.Zero, out textureViews[i]) < 0 ||
+                    Vtbl<CreateSRV_Fn>(device, 8)(device, tex, IntPtr.Zero, out textureOutputs[i]) < 0)
+                {
+                    ReleaseTextureScratch();
+                    return false;
+                }
+            }
+            finally { Release(tex); }
+        }
+        scratchW = w;
+        scratchH = h;
+        return true;
+    }
 
     public void QueueTexture(IntPtr source, IntPtr target, int w, int h)
     {
@@ -86,22 +130,7 @@ internal sealed partial class ShaderBridge
             var rd = new D3D11_RENDER_TARGET_VIEW_DESC { Format=sd.Format, ViewDimension=4 };
             Marshal.StructureToPtr(rd,desc,false);
             if (CreateRenderTargetView(device,dst,desc,out rtv)<0) return false;
-            var td = new D3D11_TEXTURE2D_DESC {
-                Width=a.Width, Height=a.Height, MipLevels=1, ArraySize=1,
-                Format=DXGI_FORMAT_R16G16B16A16_FLOAT,
-                SampleDesc=new DXGI_SAMPLE_DESC {Count=1}, BindFlags=8|128 };
-            for (int i=0;i<2;i++)
-            {
-                IntPtr tex;
-                if (CreateTexture2D(device,ref td,IntPtr.Zero,out tex)<0) return false;
-                try
-                {
-                    if (CreateShaderResourceView(device,tex,IntPtr.Zero,out textureViews[i])<0 ||
-                        Vtbl<CreateSRV_Fn>(device,8)(device,tex,IntPtr.Zero,out textureOutputs[i])<0)
-                        return false;
-                }
-                finally { Release(tex); }
-            }
+            if (!EnsureTextureScratch(a.Width, a.Height)) return false;
             IntPtr phases=ComputeTemporal(true,jobWidth,jobHeight,srv);
             fnPSSetSRVs(ctx,0,3,nullSrvs);
             tmp1[0]=rtv;
@@ -120,7 +149,6 @@ internal sealed partial class ShaderBridge
         finally
         {
             Marshal.FreeHGlobal(desc);
-            ReleaseCNN(textureViews); ReleaseCNN(textureOutputs);
             Release(srv); Release(rtv); Release(mipView); Release(src); Release(dst);
         }
     }

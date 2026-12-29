@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using HarmonyLib;
 using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 // Mod Loader In-Game 100% Proprietario do Farewell (Zero GVK / Zero BepInEx / Zero .exe externo).
@@ -11,11 +14,16 @@ using UnityEngine.UI;
 public static class FarewellLoader
 {
     public delegate void OpenUiCallback(int tabIndex);
+    public delegate void ModuleToggleCallback(string moduleId, bool enabled);
 
     public sealed class ModRecord
     {
         public string Id;
         public string Name;
+        public string Version;
+        public string Side;
+        public bool RequiresRestart;
+        public bool IsVirtualModule;
         public string Description;
         public string DllPath;
         public bool Enabled;
@@ -26,6 +34,7 @@ public static class FarewellLoader
         public Type PluginType;
         public MethodInfo StartMethod;
         public MethodInfo StopMethod;
+        public Func<UnityAction, PanelController> ConfigCreator;
     }
 
     static readonly string[] IgnoredNativeDlls =
@@ -42,14 +51,24 @@ public static class FarewellLoader
 
     static bool s_bootScheduled;
     static bool s_initialized;
+    static Harmony s_uiHarmony;
     static FarewellLoaderHost s_host;
     static OpenUiCallback s_openMainUi;
+    static ModuleToggleCallback s_moduleListener;
     static string s_iniPath;
+    static string s_crashSuspectId = "";
+    static string s_crashMessage = "";
+    static bool s_showCrashGuard;
+    static bool s_bootLockCleared;
     static readonly List<ModRecord> s_mods = new List<ModRecord>(8);
     static readonly Dictionary<string, bool> s_savedStates = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, Func<UnityAction, PanelController>> s_configCreators = new Dictionary<string, Func<UnityAction, PanelController>>(StringComparer.OrdinalIgnoreCase);
+    static string s_farewellHostDllPath = "";
+    static GenericSelectionPanel s_activeModsPanel;
 
     public static bool IsInitialized { get { return s_initialized; } }
     public static int ModCount { get { return s_mods.Count; } }
+    public static bool IsNativeUiOpen { get; private set; }
 
     public static void Boot()
     {
@@ -92,26 +111,47 @@ public static class FarewellLoader
     public static void RegisterMainUI(OpenUiCallback callback)
     {
         s_openMainUi = callback;
-        if (s_host != null)
-            s_host.CloseFallbackOverlay();
+    }
+
+    public static void RegisterModConfigPanel(string modId, Func<UnityAction, PanelController> creator)
+    {
+        if (string.IsNullOrEmpty(modId) || creator == null) return;
+        s_configCreators[modId] = creator;
+        ModRecord rec = FindRecord(modId);
+        if (rec != null)
+            rec.ConfigCreator = creator;
+    }
+
+    public static void RegisterModuleListener(ModuleToggleCallback listener)
+    {
+        s_moduleListener = listener;
+        if (s_moduleListener != null)
+        {
+            for (int i = 0; i < s_mods.Count; i++)
+            {
+                if (s_mods[i].IsVirtualModule)
+                {
+                    try { s_moduleListener(s_mods[i].Id, s_mods[i].Enabled); }
+                    catch { }
+                }
+            }
+        }
+    }
+
+    public static bool IsModuleEnabled(string moduleId)
+    {
+        if (string.IsNullOrEmpty(moduleId)) return true;
+        ModRecord rec = FindRecord(moduleId);
+        if (rec != null) return rec.Enabled;
+        bool saved;
+        if (s_savedStates.TryGetValue(moduleId, out saved)) return saved;
+        return true;
     }
 
     public static void OpenModsUI(int preferredTab)
     {
-        if (s_openMainUi != null)
-        {
-            try
-            {
-                s_openMainUi(preferredTab);
-                return;
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning("[FarewellLoader] Erro ao abrir UI principal: " + ex.Message);
-            }
-        }
         if (s_host != null)
-            s_host.ToggleFallbackOverlay(true);
+            s_host.OpenNativeModsMenuFromMainMenu();
     }
 
     public static string[] GetModIds()
@@ -148,8 +188,21 @@ public static class FarewellLoader
             m.Enabled = enable;
             s_savedStates[m.Id] = enable;
             SaveIni();
-            if (enable) StartMod(m);
-            else StopMod(m);
+            if (m.IsVirtualModule)
+            {
+                m.Active = enable;
+                m.LastError = "";
+                if (s_moduleListener != null)
+                {
+                    try { s_moduleListener(m.Id, enable); }
+                    catch (Exception ex) { m.LastError = ex.Message; }
+                }
+            }
+            else
+            {
+                if (enable) StartMod(m);
+                else StopMod(m);
+            }
             return true;
         }
         return false;
@@ -158,6 +211,149 @@ public static class FarewellLoader
     public static void RefreshCatalog()
     {
         DiscoverMods();
+    }
+
+    public static string GetSyncedModsHash()
+    {
+        List<string> entries = new List<string>(s_mods.Count);
+        for (int i = 0; i < s_mods.Count; i++)
+        {
+            ModRecord m = s_mods[i];
+            if (m.Enabled && m.Active && string.Equals(m.Side, "coop-synced", StringComparison.OrdinalIgnoreCase))
+            {
+                string ver = string.IsNullOrEmpty(m.Version) ? "1.0.0" : m.Version;
+                entries.Add((m.Id ?? "") + "@" + ver);
+            }
+        }
+        if (entries.Count == 0) return "";
+        entries.Sort(StringComparer.OrdinalIgnoreCase);
+        string joined = string.Join("|", entries.ToArray());
+        byte[] bytes = System.Text.Encoding.UTF8.GetBytes(joined);
+        uint hash = 2166136261u;
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            hash ^= bytes[i];
+            hash *= 16777619u;
+        }
+        return hash.ToString("x8");
+    }
+
+    public static void RequestRestartGame()
+    {
+        TryDeleteBootLock();
+        try
+        {
+            Assembly[] asms = AppDomain.CurrentDomain.GetAssemblies();
+            for (int i = 0; i < asms.Length; i++)
+            {
+                Type pt = asms[i].GetType("PhotonNetwork", false);
+                if (pt != null)
+                {
+                    MethodInfo mi = pt.GetMethod("Disconnect", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+                    if (mi != null) mi.Invoke(null, null);
+                    break;
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            System.Diagnostics.Process.Start("steam://rungameid/418340");
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[FarewellLoader] Falha ao iniciar steam://rungameid/418340: " + ex.Message);
+        }
+
+        Application.Quit();
+    }
+
+    static string GetBootLockPath()
+    {
+        return Path.Combine(Path.Combine(Application.dataPath, "Farewell"), "farewell.booting.lock");
+    }
+
+    static void WriteBootLock(ModRecord rec)
+    {
+        if (rec == null) return;
+        try
+        {
+            string lockPath = GetBootLockPath();
+            string dir = Path.GetDirectoryName(lockPath);
+            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                Directory.CreateDirectory(dir);
+            string payload = (rec.Id ?? "") + "|" + (rec.DllPath ?? "") + "|" + DateTime.UtcNow.Ticks;
+            File.WriteAllText(lockPath, payload);
+            s_bootLockCleared = false;
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[FarewellLoader] Falha ao gravar farewell.booting.lock: " + ex.Message);
+        }
+    }
+
+    static void TryDeleteBootLock()
+    {
+        try
+        {
+            string lockPath = GetBootLockPath();
+            if (File.Exists(lockPath))
+                File.Delete(lockPath);
+            s_bootLockCleared = true;
+        }
+        catch { }
+    }
+
+    static void DisableVisualInConfig()
+    {
+        try
+        {
+            string cfgPath = Path.Combine(Application.dataPath, "Farewell_Config.ini");
+            List<string> lines = new List<string>();
+            bool replaced = false;
+            if (File.Exists(cfgPath))
+            {
+                string[] existing = File.ReadAllLines(cfgPath);
+                for (int i = 0; i < existing.Length; i++)
+                {
+                    string raw = existing[i].Trim();
+                    int eq = raw.IndexOf('=');
+                    if (eq > 0 && string.Equals(raw.Substring(0, eq).Trim(), "VisualEnabled", StringComparison.OrdinalIgnoreCase))
+                    {
+                        lines.Add("VisualEnabled=false");
+                        replaced = true;
+                    }
+                    else
+                    {
+                        lines.Add(existing[i]);
+                    }
+                }
+            }
+            if (!replaced)
+                lines.Add("VisualEnabled=false");
+            File.WriteAllLines(cfgPath, lines.ToArray());
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[FarewellLoader] Falha ao atualizar Farewell_Config.ini: " + ex.Message);
+        }
+    }
+
+    static void EnableSafeModeAllDisabled()
+    {
+        for (int i = 0; i < s_mods.Count; i++)
+        {
+            s_mods[i].Enabled = false;
+            s_savedStates[s_mods[i].Id] = false;
+        }
+        SaveIni();
+        try
+        {
+            string disabledFlag = Path.Combine(Path.Combine(Application.dataPath, "Plugins"), "farewell.disabled");
+            File.WriteAllText(disabledFlag, "Safe mode enabled by Crash Guard");
+        }
+        catch { }
     }
 
     internal static void InitializeAfterFirstFrame()
@@ -169,13 +365,97 @@ public static class FarewellLoader
         LoadIni();
         DiscoverMods();
 
+        string lockPath = GetBootLockPath();
+        if (File.Exists(lockPath))
+        {
+            string suspectId = "";
+            string suspectDll = "";
+            try
+            {
+                string content = File.ReadAllText(lockPath).Trim();
+                string[] parts = content.Split('|');
+                if (parts.Length > 0) suspectId = parts[0].Trim();
+                if (parts.Length > 1) suspectDll = parts[1].Trim();
+            }
+            catch { }
+
+            TryDeleteBootLock();
+            s_crashSuspectId = suspectId;
+            s_crashMessage = string.IsNullOrEmpty(suspectId)
+                ? "O jogo fechou inesperadamente durante a inicializacao de um mod."
+                : ("Falha anterior detectada ao iniciar '" + suspectId + "'" +
+                   (string.IsNullOrEmpty(suspectDll) ? "." : (" (" + Path.GetFileName(suspectDll) + ").")));
+            s_showCrashGuard = true;
+
+            if (!string.IsNullOrEmpty(suspectId))
+            {
+                ModRecord suspect = FindRecord(suspectId);
+                if (suspect != null)
+                {
+                    suspect.Enabled = false;
+                    suspect.LastError = "Desativado pelo Crash Guard apos falha anterior";
+                }
+            }
+            Debug.LogWarning("[FarewellLoader] Crash Guard acionado: " + s_crashMessage);
+        }
+
         for (int i = 0; i < s_mods.Count; i++)
         {
+            if (s_mods[i].IsVirtualModule)
+            {
+                s_mods[i].Active = s_mods[i].Enabled;
+                continue;
+            }
             if (s_mods[i].Enabled)
                 StartMod(s_mods[i]);
         }
+        StartFarewellHostIfPresent();
+        ApplyNativeUiHarmonyPatches();
         SaveIni();
         Debug.Log("[FarewellLoader] Ativo (" + s_mods.Count + " mod(s) descobertos).");
+    }
+
+    static void ApplyNativeUiHarmonyPatches()
+    {
+        if (s_uiHarmony != null) return;
+        try
+        {
+            s_uiHarmony = new Harmony("farewell.loader.nativeui");
+
+            MethodInfo mMainInit = AccessTools.Method(typeof(MainMenuController), "Initialize");
+            if (mMainInit != null)
+                s_uiHarmony.Patch(mMainInit, null, new HarmonyMethod(typeof(FarewellLoaderHost), "PostfixMainMenuInitialize"), null, null, null);
+
+            MethodInfo mPauseInit = AccessTools.Method(typeof(InGameMenuPanelController), "Initialize");
+            if (mPauseInit != null)
+                s_uiHarmony.Patch(mPauseInit, null, new HarmonyMethod(typeof(FarewellLoaderHost), "PostfixInGameMenuInitialize"), null, null, null);
+
+            MethodInfo mSettingsInit = AccessTools.Method(typeof(SettingsController), "Initialize");
+            if (mSettingsInit != null)
+                s_uiHarmony.Patch(mSettingsInit, null, new HarmonyMethod(typeof(FarewellLoaderHost), "PostfixSettingsInitialize"), null, null, null);
+
+            Debug.Log("[FarewellLoader] Hooks nativos aplicados em MainMenuController, InGameMenuPanelController e SettingsController.");
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[FarewellLoader] Falha ao aplicar hooks de UI nativa: " + ex.Message);
+        }
+    }
+
+    static void StartFarewellHostIfPresent()
+    {
+        if (string.IsNullOrEmpty(s_farewellHostDllPath) || !File.Exists(s_farewellHostDllPath)) return;
+        ModRecord hostRec = new ModRecord
+        {
+            Id = "farewell",
+            Name = "Farewell Host",
+            Version = "1.5.0",
+            Side = "client-only",
+            RequiresRestart = true,
+            DllPath = s_farewellHostDllPath,
+            Enabled = true
+        };
+        StartMod(hostRec);
     }
 
     static void LoadIni()
@@ -229,6 +509,31 @@ public static class FarewellLoader
         return false;
     }
 
+    static void AddBuiltInModule(string id, string name, string desc)
+    {
+        if (FindRecord(id) != null) return;
+        bool savedOn;
+        bool on = s_savedStates.TryGetValue(id, out savedOn) ? savedOn : true;
+        Func<UnityAction, PanelController> cfgCreator;
+        s_configCreators.TryGetValue(id, out cfgCreator);
+        s_mods.Add(new ModRecord
+        {
+            Id = id,
+            Name = name,
+            Version = "1.5.1",
+            Side = "client-only",
+            RequiresRestart = false,
+            IsVirtualModule = true,
+            DllPath = s_farewellHostDllPath,
+            Description = desc,
+            Enabled = on,
+            Loaded = true,
+            Active = on,
+            LastError = "",
+            ConfigCreator = cfgCreator
+        });
+    }
+
     static void DiscoverMods()
     {
         string pluginsDir = Path.Combine(Application.dataPath, "Plugins");
@@ -245,6 +550,11 @@ public static class FarewellLoader
             for (int i = 0; i < pDlls.Length; i++)
             {
                 string fn = Path.GetFileName(pDlls[i]);
+                if (string.Equals(fn, "farewell.dll", StringComparison.OrdinalIgnoreCase))
+                {
+                    s_farewellHostDllPath = pDlls[i];
+                    continue;
+                }
                 if (!IsIgnoredDll(fn)) candidateDlls.Add(pDlls[i]);
             }
         }
@@ -258,44 +568,197 @@ public static class FarewellLoader
                 for (int j = 0; j < mDlls.Length; j++)
                 {
                     string fn = Path.GetFileName(mDlls[j]);
+                    if (string.Equals(fn, "farewell.dll", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (string.IsNullOrEmpty(s_farewellHostDllPath)) s_farewellHostDllPath = mDlls[j];
+                        continue;
+                    }
                     if (!IsIgnoredDll(fn)) candidateDlls.Add(mDlls[j]);
                 }
             }
         }
 
-        // Garante que farewell.dll seja sempre o primeiro da lista
+        // Registra os 4 modulos independentes do Farewell no gerenciador nativo MODS
+        if (!string.IsNullOrEmpty(s_farewellHostDllPath))
+        {
+            AddBuiltInModule("farewell.skins", "Farewell: Skins & Provador (Insert)",
+                "Painel Insert focado em Skins, Armas, Acessórios por Osso, Modo Foto e Provador 360°.");
+            AddBuiltInModule("farewell.graphics", "Farewell: Shaders & Gráficos D3D11",
+                "Shaders HLSL, Oclusão/SSGI, Reconstrução Neural, Texturas 3D e opções integradas no menu de Vídeo.");
+            AddBuiltInModule("farewell.coop", "Farewell: HUD Coop, Ping & DualSense",
+                "HUD da Dupla/Squad Online, marcação tática (Ping), suporte DualSense PS5 e ícones.");
+            AddBuiltInModule("farewell.solo", "Farewell: Parceiras IA & Sandbox Solo",
+                "Esquadrão de até 3 Parceiras Bot IA, troca de heroína mid-game, dano flutuante e pause real.");
+        }
+
         candidateDlls.Sort(delegate(string a, string b)
         {
-            bool aFw = string.Equals(Path.GetFileNameWithoutExtension(a), "farewell", StringComparison.OrdinalIgnoreCase);
-            bool bFw = string.Equals(Path.GetFileNameWithoutExtension(b), "farewell", StringComparison.OrdinalIgnoreCase);
-            if (aFw != bFw) return aFw ? -1 : 1;
             return string.Compare(Path.GetFileName(a), Path.GetFileName(b), StringComparison.OrdinalIgnoreCase);
         });
 
         for (int i = 0; i < candidateDlls.Count; i++)
         {
             string dll = candidateDlls[i];
-            string id = Path.GetFileNameWithoutExtension(dll);
-            if (FindRecord(id) != null) continue;
+            string defaultId = Path.GetFileNameWithoutExtension(dll);
 
             ModRecord rec = new ModRecord
             {
-                Id = id,
-                Name = string.Equals(id, "farewell", StringComparison.OrdinalIgnoreCase) ? "Farewell Core" : id,
+                Id = defaultId,
+                Name = defaultId,
+                Version = "1.0.0",
+                Side = "client-only",
+                RequiresRestart = false,
                 DllPath = dll,
-                Description = ReadModDescription(dll, id),
+                Description = "",
                 Enabled = true,
                 LastError = ""
             };
 
+            TryApplyModJson(dll, rec);
+
+            if (FindRecord(rec.Id) != null) continue;
+
+            if (string.IsNullOrEmpty(rec.Description))
+                rec.Description = ReadModDescription(dll, rec.Id);
+
             bool savedOn;
-            if (s_savedStates.TryGetValue(id, out savedOn))
+            if (s_savedStates.TryGetValue(rec.Id, out savedOn))
                 rec.Enabled = savedOn;
             else
                 rec.Enabled = true;
 
+            Func<UnityAction, PanelController> cfgCreator;
+            if (s_configCreators.TryGetValue(rec.Id, out cfgCreator))
+                rec.ConfigCreator = cfgCreator;
+
             s_mods.Add(rec);
         }
+    }
+
+    static void TryApplyModJson(string dllPath, ModRecord rec)
+    {
+        try
+        {
+            string dir = Path.GetDirectoryName(dllPath);
+            if (string.IsNullOrEmpty(dir)) return;
+            string jsonPath = Path.Combine(dir, "farewell.mod.json");
+            if (!File.Exists(jsonPath)) return;
+
+            string json = File.ReadAllText(jsonPath);
+            if (string.IsNullOrEmpty(json)) return;
+
+            string val;
+            if (TryReadJsonString(json, "id", out val) && !string.IsNullOrEmpty(val))
+                rec.Id = val.Trim();
+            if (TryReadJsonString(json, "name", out val) && !string.IsNullOrEmpty(val))
+                rec.Name = val.Trim();
+            if (TryReadJsonString(json, "version", out val) && !string.IsNullOrEmpty(val))
+                rec.Version = val.Trim();
+            if (TryReadJsonString(json, "side", out val) && !string.IsNullOrEmpty(val))
+            {
+                string s = val.Trim().ToLowerInvariant();
+                if (s == "client-only" || s == "coop-synced")
+                    rec.Side = s;
+            }
+            if (TryReadJsonString(json, "description", out val) && !string.IsNullOrEmpty(val))
+                rec.Description = val.Trim();
+
+            bool reqRestart;
+            if (TryReadJsonBool(json, "requiresRestart", out reqRestart))
+                rec.RequiresRestart = reqRestart;
+        }
+        catch (Exception ex)
+        {
+            Debug.LogWarning("[FarewellLoader] Erro ao ler farewell.mod.json: " + ex.Message);
+        }
+    }
+
+    static int FindJsonValueStart(string json, string key)
+    {
+        int n = json.Length;
+        int i = 0;
+        while (i < n)
+        {
+            if (json[i] == '"')
+            {
+                string token;
+                int next = ReadJsonQuotedString(json, i, out token);
+                if (next < 0) return -1;
+                int j = next;
+                while (j < n && char.IsWhiteSpace(json[j])) j++;
+                if (j < n && json[j] == ':')
+                {
+                    if (string.Equals(token, key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        j++;
+                        while (j < n && char.IsWhiteSpace(json[j])) j++;
+                        return j < n ? j : -1;
+                    }
+                }
+                i = next;
+                continue;
+            }
+            i++;
+        }
+        return -1;
+    }
+
+    static int ReadJsonQuotedString(string json, int startQuote, out string result)
+    {
+        result = "";
+        int n = json.Length;
+        if (startQuote < 0 || startQuote >= n || json[startQuote] != '"') return -1;
+        System.Text.StringBuilder sb = new System.Text.StringBuilder();
+        int i = startQuote + 1;
+        while (i < n)
+        {
+            char c = json[i];
+            if (c == '\\' && i + 1 < n)
+            {
+                char esc = json[i + 1];
+                if (esc == '"' || esc == '\\' || esc == '/') sb.Append(esc);
+                else if (esc == 'n') sb.Append('\n');
+                else if (esc == 'r') sb.Append('\r');
+                else if (esc == 't') sb.Append('\t');
+                else sb.Append(esc);
+                i += 2;
+                continue;
+            }
+            if (c == '"')
+            {
+                result = sb.ToString();
+                return i + 1;
+            }
+            sb.Append(c);
+            i++;
+        }
+        return -1;
+    }
+
+    static bool TryReadJsonString(string json, string key, out string value)
+    {
+        value = null;
+        int idx = FindJsonValueStart(json, key);
+        if (idx < 0 || idx >= json.Length || json[idx] != '"') return false;
+        return ReadJsonQuotedString(json, idx, out value) >= 0;
+    }
+
+    static bool TryReadJsonBool(string json, string key, out bool value)
+    {
+        value = false;
+        int idx = FindJsonValueStart(json, key);
+        if (idx < 0 || idx >= json.Length) return false;
+        if (idx + 4 <= json.Length && string.Compare(json, idx, "true", 0, 4, StringComparison.OrdinalIgnoreCase) == 0)
+        {
+            value = true;
+            return true;
+        }
+        if (idx + 5 <= json.Length && string.Compare(json, idx, "false", 0, 5, StringComparison.OrdinalIgnoreCase) == 0)
+        {
+            value = false;
+            return true;
+        }
+        return false;
     }
 
     static ModRecord FindRecord(string id)
@@ -393,6 +856,7 @@ public static class FarewellLoader
 
         try
         {
+            WriteBootLock(rec);
             rec.StartMethod.Invoke(null, null);
             rec.Active = true;
             rec.LastError = "";
@@ -409,6 +873,11 @@ public static class FarewellLoader
     static void StopMod(ModRecord rec)
     {
         if (rec == null || !rec.Active) return;
+        if (rec.RequiresRestart)
+        {
+            rec.LastError = "Requer reinicio do jogo";
+            return;
+        }
         try
         {
             if (rec.StopMethod != null)
@@ -432,35 +901,38 @@ public static class FarewellLoader
         }
     }
 
-    // Host MonoBehaviour: aguarda 1 frame, injeta botao nativo "MODS / FAREWELL" no MainMenuPanel e no ESC,
-    // e oferece um painel fallback leve caso farewell.dll esteja desligado pelo usuario!
+    // Host MonoBehaviour: aplica hooks HarmonyX nos menus nativos do jogo (MainMenu, ESC Pause, Opcoes)
+    // e abre o Gerenciador de Mods estilo Forge (GenericSelectionPanel + PrestigeDetailsBox) sem janelas flutuantes.
     internal sealed class FarewellLoaderHost : MonoBehaviour
     {
-        static FieldInfo s_fiInGameCtrl;
-        static FieldInfo s_fiInGamePanel;
-        static FieldInfo s_fiSelectionIdx;
+        static readonly FieldInfo s_fiMainMenuPanel = typeof(MainMenuController).GetField("m_mainMenuPanel", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo s_fiInGamePanel = typeof(InGameMenuPanelController).GetField("m_inGameMenuPanel", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo s_fiSettingsPanel = typeof(SettingsController).GetField("m_settingsPanel", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo s_fiSelectionIdx = typeof(GenericSelectionPanel).GetField("m_selectionItemAllocationIndex", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo s_fiOfflinePanelCtrl = typeof(GameState_OfflineShellUI).GetField("m_panelController", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo s_fiDescLoc = typeof(ShellUIButton).GetField("m_descriptionLocalization", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo s_fiOnBtnSelected = typeof(ShellUIButton).GetField("event_OnButtonSelected", BindingFlags.Instance | BindingFlags.NonPublic);
         static PropertyInfo s_piTerm;
-        static bool s_reflReady;
 
         int m_frameDelay;
-        float m_nextUiScan;
-        MainMenuPanel m_hookedMainPanel;
-        Button m_mainModsBtn;
-        GenericSelectionPanel m_hookedPausePanel;
-        Button m_pauseModsBtn;
+        float m_stableTimer;
+        bool m_initialScanDone;
 
-        bool m_fallbackOpen;
-        Rect m_fallbackRect = new Rect(120, 90, 520, 360);
-        Vector2 m_fallbackScroll;
+        public void ToggleFallbackOverlay(bool open) { }
+        public void CloseFallbackOverlay() { }
 
-        public void ToggleFallbackOverlay(bool open)
+        public void OpenNativeModsMenuFromMainMenu()
         {
-            m_fallbackOpen = open;
-        }
-
-        public void CloseFallbackOverlay()
-        {
-            m_fallbackOpen = false;
+            MainMenuPanel mainPanel = UnityEngine.Object.FindObjectOfType<MainMenuPanel>();
+            if (mainPanel == null) return;
+            Transform existing = mainPanel.OptionsButton != null && mainPanel.OptionsButton.transform.parent != null
+                ? mainPanel.OptionsButton.transform.parent.Find("Farewell_MainMenuModsBtn")
+                : null;
+            if (existing != null)
+            {
+                Button b = existing.GetComponent<Button>();
+                if (b != null) b.onClick.Invoke();
+            }
         }
 
         void Update()
@@ -473,35 +945,36 @@ public static class FarewellLoader
             if (!s_initialized)
                 InitializeAfterFirstFrame();
 
-            if (m_fallbackOpen)
+            if (s_initialized && !m_initialScanDone)
             {
-                if (Cursor.lockState != CursorLockMode.None) Cursor.lockState = CursorLockMode.None;
-                if (!Cursor.visible) Cursor.visible = true;
-                if (Input.GetKeyDown(KeyCode.Escape)) m_fallbackOpen = false;
+                m_initialScanDone = true;
+                TryHookAlreadyOpenMainMenu();
             }
 
-            float now = Time.unscaledTime;
-            if (now >= m_nextUiScan)
+            if (s_initialized && !s_bootLockCleared && !s_showCrashGuard)
             {
-                m_nextUiScan = now + 0.35f;
-                TryInjectNativeMenuButtons();
+                m_stableTimer += Time.unscaledDeltaTime;
+                if (m_stableTimer >= 5.0f)
+                    TryDeleteBootLock();
             }
+
+            if (IsNativeUiOpen && s_activeModsPanel == null)
+                IsNativeUiOpen = false;
         }
 
-        static void EnsureReflection()
+        static void TryHookAlreadyOpenMainMenu()
         {
-            if (s_reflReady) return;
-            s_reflReady = true;
-            try
+            ApplicationManager app = ApplicationManager.Instance;
+            GameState_MainMenu gs = app != null ? app.State as GameState_MainMenu : null;
+            if (gs != null && s_fiOfflinePanelCtrl != null)
             {
-                s_fiInGameCtrl = typeof(GameState_Main).GetField("m_inGameMenuController", BindingFlags.Instance | BindingFlags.NonPublic);
-                s_fiInGamePanel = typeof(InGameMenuPanelController).GetField("m_inGameMenuPanel", BindingFlags.Instance | BindingFlags.NonPublic);
-                s_fiSelectionIdx = typeof(GenericSelectionPanel).GetField("m_selectionItemAllocationIndex", BindingFlags.Instance | BindingFlags.NonPublic);
+                MainMenuController ctrl = s_fiOfflinePanelCtrl.GetValue(gs) as MainMenuController;
+                if (ctrl != null)
+                    PostfixMainMenuInitialize(ctrl);
             }
-            catch { }
         }
 
-        static void DisableLocalizeComponents(GameObject root)
+        internal static void DisableLocalizeComponents(GameObject root)
         {
             if (!root) return;
             Component[] comps = root.GetComponentsInChildren<Component>(true);
@@ -522,19 +995,19 @@ public static class FarewellLoader
                     }
                     UnityEngine.Object.Destroy(c);
                 }
-                else if (ct.Name == "ShellUIButton")
+                else if (ct == typeof(ShellUIButton))
                 {
-                    try
+                    ShellUIButton sb = (ShellUIButton)c;
+                    sb.SetDescriptionLocalizationKey("");
+                    if (s_fiDescLoc != null)
                     {
-                        MethodInfo mi = ct.GetMethod("SetDescriptionLocalizationKey", BindingFlags.Instance | BindingFlags.Public);
-                        if (mi != null) mi.Invoke(c, new object[] { "" });
+                        try { s_fiDescLoc.SetValue(sb, null); } catch { }
                     }
-                    catch { }
                 }
             }
         }
 
-        static void SetButtonText(GameObject root, string caption)
+        internal static void SetButtonText(GameObject root, string caption)
         {
             if (!root) return;
             DisableLocalizeComponents(root);
@@ -546,120 +1019,83 @@ public static class FarewellLoader
             }
         }
 
-        void TryInjectNativeMenuButtons()
+        static PanelController CreateModsSubPanel(UnityAction onBack, UnityAction<string> onChoice)
         {
-            EnsureReflection();
-
-            // 1. Menu Principal (MainMenuPanel)
-            if (m_hookedMainPanel == null || m_mainModsBtn == null)
-            {
-                MainMenuPanel mainPanel = UnityEngine.Object.FindObjectOfType<MainMenuPanel>();
-                if (mainPanel != null && mainPanel.OptionsButton != null)
-                    InjectIntoMainMenu(mainPanel);
-            }
-            else if (m_mainModsBtn != null)
-            {
-                SetButtonText(m_mainModsBtn.gameObject, "MODS / FAREWELL");
-            }
-
-            // 2. Menu de Pausa ESC em Partida (GameState_Main -> InGameMenuPanelController -> GenericSelectionPanel)
-            ApplicationManager app = ApplicationManager.Instance;
-            GameState_Main gsMain = app != null ? app.State as GameState_Main : null;
-            if (gsMain != null && s_fiInGameCtrl != null && s_fiInGamePanel != null)
-            {
-                object ctrl = s_fiInGameCtrl.GetValue(gsMain);
-                if (ctrl != null)
-                {
-                    GenericSelectionPanel pausePanel = s_fiInGamePanel.GetValue(ctrl) as GenericSelectionPanel;
-                    if (pausePanel != null && (m_hookedPausePanel != pausePanel || m_pauseModsBtn == null))
-                        InjectIntoPauseMenu(pausePanel, ctrl);
-                    else if (m_pauseModsBtn != null && pausePanel != null && pausePanel.gameObject.activeInHierarchy)
-                        SetButtonText(m_pauseModsBtn.gameObject, "MODS / FAREWELL");
-                }
-            }
+            UIManager ui = UIManager.Instance;
+            GenericSelectionPanel panel = ui.CreatePanel<GenericSelectionPanel>(ui.PanelPrefabs.GenericSelectionPanel);
+            return new NativeModsPanelController(panel, onBack);
         }
 
-        void InjectIntoMainMenu(MainMenuPanel mainPanel)
+        static void PostfixMainMenuInitialize(MainMenuController __instance)
         {
-            try
+            if (__instance == null || s_fiMainMenuPanel == null) return;
+            MainMenuPanel mainPanel = s_fiMainMenuPanel.GetValue(__instance) as MainMenuPanel;
+            if (mainPanel == null || mainPanel.OptionsButton == null) return;
+
+            Transform parent = mainPanel.OptionsButton.transform.parent;
+            if (parent != null && parent.Find("Farewell_MainMenuModsBtn") == null)
             {
-                Transform existing = mainPanel.OptionsButton.transform.parent != null
-                    ? mainPanel.OptionsButton.transform.parent.Find("Farewell_MainMenuModsBtn")
-                    : null;
-                if (existing != null)
+                try
                 {
-                    m_hookedMainPanel = mainPanel;
-                    m_mainModsBtn = existing.GetComponentInChildren<Button>(true);
-                    return;
-                }
+                    Button template = mainPanel.OptionsButton;
+                    GameObject clone = (GameObject)UnityEngine.Object.Instantiate(template.gameObject);
+                    clone.name = "Farewell_MainMenuModsBtn";
+                    clone.transform.SetParent(parent, false);
+                    clone.transform.localScale = template.transform.localScale;
+                    clone.SetActive(true);
 
-                Button template = mainPanel.OptionsButton;
-                GameObject clone = (GameObject)UnityEngine.Object.Instantiate(template.gameObject);
-                clone.name = "Farewell_MainMenuModsBtn";
-                clone.transform.SetParent(template.transform.parent, false);
-                clone.transform.localScale = template.transform.localScale;
-                clone.SetActive(true);
+                    if (mainPanel.ExitButton != null && mainPanel.ExitButton.transform.parent == parent)
+                        clone.transform.SetSiblingIndex(Mathf.Max(0, mainPanel.ExitButton.transform.GetSiblingIndex()));
+                    else
+                        clone.transform.SetSiblingIndex(template.transform.GetSiblingIndex() + 1);
 
-                // Posiciona logo abaixo de Options (ou imediatamente acima de ExitButton)
-                if (mainPanel.ExitButton != null && mainPanel.ExitButton.transform.parent == template.transform.parent)
-                {
-                    int exitIdx = mainPanel.ExitButton.transform.GetSiblingIndex();
-                    clone.transform.SetSiblingIndex(Mathf.Max(0, exitIdx));
-                }
-                else
-                {
-                    clone.transform.SetSiblingIndex(template.transform.GetSiblingIndex() + 1);
-                }
+                    SetButtonText(clone, "MODS");
 
-                // Se nao houver LayoutGroup automatico no pai, desloca suavemente no eixo Y
-                LayoutGroup lg = template.transform.parent != null ? template.transform.parent.GetComponent<LayoutGroup>() : null;
-                if (lg == null)
-                {
-                    RectTransform rtOpt = template.GetComponent<RectTransform>();
-                    RectTransform rtClone = clone.GetComponent<RectTransform>();
-                    if (rtOpt != null && rtClone != null)
+                    Button btn = clone.GetComponent<Button>();
+                    if (btn != null)
                     {
-                        float stepY = rtOpt.sizeDelta.y > 4f ? (rtOpt.sizeDelta.y + 8f) : 46f;
-                        if (mainPanel.CreditsButton != null && mainPanel.CreditsButton.gameObject.activeSelf)
-                        {
-                            RectTransform rtCred = mainPanel.CreditsButton.GetComponent<RectTransform>();
-                            if (rtCred != null)
-                                stepY = Mathf.Abs(rtOpt.anchoredPosition.y - rtCred.anchoredPosition.y);
-                        }
-                        if (stepY < 24f) stepY = 44f;
-                        rtClone.anchoredPosition = new Vector2(rtOpt.anchoredPosition.x, rtOpt.anchoredPosition.y - stepY);
+                        btn.onClick = new Button.ButtonClickedEvent();
+                        __instance.AddShellUIWidget(new SubPanelWidgetController<string>(
+                            btn, mainPanel, null, CreateModsSubPanel));
                     }
+                    Debug.Log("[FarewellLoader] Botao nativo 'MODS' integrado em MainMenuController.");
                 }
-
-                SetButtonText(clone, "MODS / FAREWELL");
-
-                Button btn = clone.GetComponent<Button>();
-                if (btn != null)
+                catch (Exception ex)
                 {
-                    btn.onClick = new Button.ButtonClickedEvent();
-                    btn.onClick.AddListener(delegate { OpenModsUI(-1); });
+                    Debug.LogWarning("[FarewellLoader] Falha ao injetar MODS no MainMenu: " + ex.Message);
                 }
-
-                m_hookedMainPanel = mainPanel;
-                m_mainModsBtn = btn;
-                Debug.Log("[FarewellLoader] Botao nativo 'MODS / FAREWELL' integrado ao Menu Principal.");
             }
-            catch (Exception ex)
+
+            if (s_showCrashGuard)
             {
-                Debug.LogWarning("[FarewellLoader] Falha ao injetar botao no MainMenuPanel: " + ex.Message);
+                s_showCrashGuard = false;
+                string suspect = string.IsNullOrEmpty(s_crashSuspectId) ? "desconhecido" : s_crashSuspectId;
+                string msg = (s_crashMessage ?? "Falha detectada na inicializacao anterior.") +
+                    "\nMod suspeito desativado: " + suspect + ".\nDeseja manter assim ou ativar Modo Seguro?";
+                __instance.ShowDialog("FAREWELL CRASH GUARD", msg,
+                    delegate
+                    {
+                        SaveIni();
+                    },
+                    delegate
+                    {
+                        EnableSafeModeAllDisabled();
+                    });
             }
         }
 
-        void InjectIntoPauseMenu(GenericSelectionPanel pausePanel, object inGameController)
+        static void PostfixInGameMenuInitialize(InGameMenuPanelController __instance)
         {
+            if (__instance == null || s_fiInGamePanel == null) return;
+            GenericSelectionPanel pausePanel = s_fiInGamePanel.GetValue(__instance) as GenericSelectionPanel;
+            if (pausePanel == null || pausePanel.SelectionItems == null || pausePanel.SelectionItems.Length == 0) return;
+
+            Transform parent = pausePanel.SelectionItems[0].transform.parent;
+            if (parent != null && parent.Find("Farewell_PauseModsItem") != null) return;
+
             try
             {
-                if (pausePanel.SelectionItems == null || pausePanel.SelectionItems.Length == 0)
-                    return;
-
                 GenericSelectionItem targetItem = null;
-
-                // 1) Tenta usar um slot nativo livre no pool de SelectionItems do GenericSelectionPanel!
                 int usedCount = pausePanel.SelectionItems.Length;
                 if (s_fiSelectionIdx != null)
                 {
@@ -671,132 +1107,595 @@ public static class FarewellLoader
                 {
                     targetItem = pausePanel.AllocateGenericSelectionItem();
                 }
-                else
+                else if (parent != null)
                 {
-                    // 2) Se todos os slots do array estiverem ocupados, clona o primeiro item no mesmo container!
-                    GenericSelectionItem tpl = pausePanel.SelectionItems[0];
-                    if (tpl != null && tpl.transform.parent != null)
-                    {
-                        Transform found = tpl.transform.parent.Find("Farewell_PauseModsItem");
-                        if (found != null)
-                        {
-                            targetItem = found.GetComponent<GenericSelectionItem>();
-                        }
-                        else
-                        {
-                            GameObject cloneGo = (GameObject)UnityEngine.Object.Instantiate(tpl.gameObject);
-                            cloneGo.name = "Farewell_PauseModsItem";
-                            cloneGo.transform.SetParent(tpl.transform.parent, false);
-                            cloneGo.transform.localScale = tpl.transform.localScale;
-                            cloneGo.SetActive(true);
-                            targetItem = cloneGo.GetComponent<GenericSelectionItem>();
-                        }
-                    }
+                    GameObject cloneGo = (GameObject)UnityEngine.Object.Instantiate(pausePanel.SelectionItems[0].gameObject);
+                    cloneGo.transform.SetParent(parent, false);
+                    cloneGo.transform.localScale = pausePanel.SelectionItems[0].transform.localScale;
+                    cloneGo.SetActive(true);
+                    targetItem = cloneGo.GetComponent<GenericSelectionItem>();
                 }
 
                 if (targetItem == null || targetItem.Button == null) return;
+                targetItem.gameObject.name = "Farewell_PauseModsItem";
 
-                // Posiciona antes do botao Sair (ultimo item ativo) para ficar ergonomico no menu ESC
-                Transform parent = targetItem.transform.parent;
-                if (parent != null && parent.childCount >= 2)
+                // Posiciona logo abaixo de Settings/Opcoes (item 1 -> sibling index 2) sem estourar parent.childCount
+                if (parent != null && parent.childCount > 1)
                 {
-                    int lastActiveIdx = -1;
-                    for (int i = 0; i < parent.childCount; i++)
+                    int desiredIdx = 2;
+                    if (pausePanel.SelectionItems.Length > 1 &&
+                        pausePanel.SelectionItems[1] != null &&
+                        pausePanel.SelectionItems[1].transform.parent == parent)
                     {
-                        Transform ch = parent.GetChild(i);
-                        if (ch != targetItem.transform && ch.gameObject.activeSelf)
-                            lastActiveIdx = i;
+                        int settingsIdx = pausePanel.SelectionItems[1].transform.GetSiblingIndex();
+                        int curIdx = targetItem.transform.GetSiblingIndex();
+                        desiredIdx = (curIdx > settingsIdx) ? (settingsIdx + 1) : settingsIdx;
                     }
-                    if (lastActiveIdx > 0)
-                        targetItem.transform.SetSiblingIndex(lastActiveIdx);
+                    desiredIdx = Mathf.Clamp(desiredIdx, 0, parent.childCount - 1);
+                    targetItem.transform.SetSiblingIndex(desiredIdx);
                 }
 
                 if (targetItem.Checkbox != null)
                     targetItem.Checkbox.SetActive(false);
 
-                SetButtonText(targetItem.gameObject, "MODS / FAREWELL");
+                SetButtonText(targetItem.gameObject, "MODS");
                 if (targetItem.Label != null)
-                    targetItem.Label.text = "MODS / FAREWELL";
+                    targetItem.Label.text = "MODS";
 
-                MethodInfo closePause = inGameController != null
-                    ? inGameController.GetType().GetMethod("CloseInGameMenuPanel", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
-                    : null;
-
-                targetItem.Button.onClick = new Button.ButtonClickedEvent();
-                targetItem.Button.onClick.AddListener(delegate
+                if (s_fiOnBtnSelected != null)
                 {
-                    if (closePause != null)
-                    {
-                        try { closePause.Invoke(inGameController, null); } catch { }
-                    }
-                    OpenModsUI(-1);
-                });
+                    try { s_fiOnBtnSelected.SetValue(targetItem.Button, null); } catch { }
+                }
+                targetItem.Button.onClick = new Button.ButtonClickedEvent();
+                __instance.AddShellUIWidget(new SubPanelWidgetController<string>(
+                    targetItem.Button, pausePanel, null, CreateModsSubPanel));
 
-                m_hookedPausePanel = pausePanel;
-                m_pauseModsBtn = targetItem.Button;
-                Debug.Log("[FarewellLoader] Botao nativo 'MODS / FAREWELL' integrado ao Menu de Pausa (ESC).");
+                Debug.Log("[FarewellLoader] Botao nativo 'MODS' integrado em InGameMenuPanelController (ESC).");
             }
             catch (Exception ex)
             {
-                Debug.LogWarning("[FarewellLoader] Falha ao injetar botao no InGameMenuPanel: " + ex.Message);
+                Debug.LogWarning("[FarewellLoader] Falha ao injetar MODS no menu ESC: " + ex.Message);
             }
         }
 
-        // Painel fallback enxuto caso o usuario tenha desligado farewell.dll na lista de mods e queira religa-lo!
-        void OnGUI()
+        static void PostfixSettingsInitialize(SettingsController __instance)
         {
-            if (!m_fallbackOpen) return;
-            GUI.depth = -1200;
-            m_fallbackRect.x = Mathf.Clamp(m_fallbackRect.x, 12f, Mathf.Max(12f, Screen.width - m_fallbackRect.width - 12f));
-            m_fallbackRect.y = Mathf.Clamp(m_fallbackRect.y, 12f, Mathf.Max(12f, Screen.height - m_fallbackRect.height - 12f));
-            m_fallbackRect = GUI.Window(984512, m_fallbackRect, DrawFallbackWindow, "FAREWELL MOD LOADER (Base Limpa)");
+            if (__instance == null || s_fiSettingsPanel == null) return;
+            SettingsPanel panel = s_fiSettingsPanel.GetValue(__instance) as SettingsPanel;
+            if (panel == null || panel.RevertToDefaultsButton == null) return;
 
-            Event e = Event.current;
-            if (e != null && (e.isMouse || e.type == EventType.ScrollWheel) && m_fallbackRect.Contains(e.mousePosition))
-                e.Use();
+            Transform buttonPanel = panel.RevertToDefaultsButton.transform.parent;
+            if (buttonPanel == null || buttonPanel.Find("Farewell_SettingsModsBtn") != null) return;
+
+            try
+            {
+                GameObject tplGo = panel.QualityButton != null
+                    ? panel.QualityButton.gameObject
+                    : panel.RevertToDefaultsButton.gameObject;
+
+                // Remove sincronamente o espacador vazio da coluna esquerda antes do GridLayoutGroup calcular o frame 0,
+                // mantendo exatamente 14 itens ativos na coluna 1 e evitando deslocar Audio Header para baixo!
+                Transform emptySpacer = buttonPanel.Find("Empty (5)");
+                if (emptySpacer == null)
+                    emptySpacer = buttonPanel.Find("Empty (6)");
+                if (emptySpacer != null)
+                {
+                    emptySpacer.gameObject.SetActive(false);
+                    emptySpacer.SetParent(null, false);
+                    UnityEngine.Object.Destroy(emptySpacer.gameObject);
+                }
+
+                GameObject clone = (GameObject)UnityEngine.Object.Instantiate(tplGo);
+                clone.name = "Farewell_SettingsModsBtn";
+                clone.transform.SetParent(buttonPanel, false);
+                clone.transform.localScale = tplGo.transform.localScale;
+                clone.SetActive(true);
+
+                int insertIdx = panel.RevertToDefaultsButton.transform.GetSiblingIndex() + 1;
+                if (buttonPanel.childCount > 0)
+                    clone.transform.SetSiblingIndex(Mathf.Clamp(insertIdx, 0, buttonPanel.childCount - 1));
+
+                SetButtonText(clone, "MODS");
+
+                ShellUIButton btn = clone.GetComponent<ShellUIButton>();
+                if (btn != null)
+                {
+                    btn.interactable = true;
+                    if (s_fiOnBtnSelected != null)
+                    {
+                        try { s_fiOnBtnSelected.SetValue(btn, null); } catch { }
+                    }
+                    btn.onClick = new Button.ButtonClickedEvent();
+                    __instance.AddShellUIWidget(new SubPanelWidgetController<string>(
+                        btn, panel, null, CreateModsSubPanel));
+                }
+                Debug.Log("[FarewellLoader] Botao nativo 'MODS' integrado em SettingsPanel (Opcoes).");
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[FarewellLoader] Falha ao injetar MODS em SettingsPanel: " + ex.Message);
+            }
+        }
+    }
+
+    // Painel uGUI 100% Nativo de Gerenciamento de Mods (estilo Forge: Lista com Checkboxes + PrestigeDetailsBox + Config por Mod)
+    internal sealed class NativeModsPanelController : PanelController
+    {
+        static readonly FieldInfo s_fiDescLoc = typeof(ShellUIButton).GetField("m_descriptionLocalization", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo s_fiOnBtnSelected = typeof(ShellUIButton).GetField("event_OnButtonSelected", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo s_fiOnBtnDeselected = typeof(ShellUIButton).GetField("event_OnButtonDeselected", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo s_fiAllocIdx = typeof(GenericSelectionPanel).GetField("m_selectionItemAllocationIndex", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        static readonly Color ColorStatusActive = new Color(0.35f, 0.92f, 0.48f, 1f);
+        static readonly Color ColorStatusAmber = new Color(1.0f, 0.76f, 0.24f, 1f);
+        static readonly Color ColorStatusDisabled = new Color(0.65f, 0.68f, 0.72f, 1f);
+
+        const string ControlHintText = "Clique/Enter: Ativar/Desativar  •  Direita/D ou Configurar: Opções  •  ESC: Voltar";
+        const string ConfigButtonHoverText = "Abre as configurações nativas do mod selecionado.";
+        const int PageSize = 6;
+
+        readonly GenericSelectionPanel m_modsPanel;
+        readonly UnityAction m_onBack;
+        readonly List<ModRecord> m_visibleMods = new List<ModRecord>(8);
+        readonly List<GameObject> m_visibleButtons = new List<GameObject>(8);
+        PrestigeDetailsBox m_detailsBox;
+        GenericSelectionItem m_configBtnItem;
+        Text m_descText;
+        ModRecord m_selectedMod;
+        string m_selectedModId;
+        int m_page;
+        PanelController m_subController;
+
+        public NativeModsPanelController(GenericSelectionPanel panel, UnityAction onBack)
+            : base(panel)
+        {
+            m_modsPanel = panel;
+            m_onBack = onBack;
+            s_activeModsPanel = panel;
+            IsNativeUiOpen = true;
+            try
+            {
+                UIManager ui = UIManager.Instance;
+                if (ui != null && ui.PanelPrefabs != null && ui.PanelPrefabs.PrestigeDetailsBox != null && panel != null)
+                {
+                    m_detailsBox = ui.CreateWidget<PrestigeDetailsBox>(ui.PanelPrefabs.PrestigeDetailsBox, panel.transform);
+                    if (m_detailsBox != null)
+                        FarewellLoaderHost.DisableLocalizeComponents(m_detailsBox.gameObject);
+                }
+            }
+            catch { }
         }
 
-        void DrawFallbackWindow(int id)
+        public override void Initialize()
         {
-            GUILayout.BeginVertical();
-            GUILayout.Label("Gerencie os mods descobertos em Plugins/ e Farewell/Mods/:");
-            GUILayout.Space(6f);
+            base.Initialize();
+            s_activeModsPanel = m_modsPanel;
+            IsNativeUiOpen = true;
+            if (m_modsPanel == null) return;
 
-            m_fallbackScroll = GUILayout.BeginScrollView(m_fallbackScroll, GUILayout.Height(245f));
-            for (int i = 0; i < s_mods.Count; i++)
+            if (m_modsPanel.TitlePrefaceLocalization != null)
+                m_modsPanel.TitlePrefaceLocalization.enabled = false;
+            if (m_modsPanel.TitleLocalization != null)
+                m_modsPanel.TitleLocalization.enabled = false;
+
+            if (m_modsPanel.TitlePrefaceLabel != null)
+                m_modsPanel.TitlePrefaceLabel.text = "GERENCIADOR DE";
+            if (m_modsPanel.TitleLabel != null)
+                m_modsPanel.TitleLabel.text = "MODS";
+
+            if (m_modsPanel.DescriptionBar != null)
             {
-                ModRecord m = s_mods[i];
-                GUILayout.BeginVertical("box");
-                GUILayout.BeginHorizontal();
-                GUILayout.Label(m.Name + (m.Active ? "  [ATIVO]" : "  [PARADO]"));
-                GUILayout.FlexibleSpace();
-                if (GUILayout.Button(m.Enabled ? "Desativar" : "Ativar", GUILayout.Width(95f)))
+                m_modsPanel.DescriptionBar.SetActive(true);
+                FarewellLoaderHost.DisableLocalizeComponents(m_modsPanel.DescriptionBar);
+                m_descText = m_modsPanel.DescriptionBar.GetComponentInChildren<Text>(true);
+                if (m_descText != null)
                 {
-                    SetModEnabled(m.Id, !m.Enabled);
-                    if (s_openMainUi != null && m.Active && string.Equals(m.Id, "farewell", StringComparison.OrdinalIgnoreCase))
+                    m_descText.gameObject.SetActive(true);
+                    int maxSz = m_descText.fontSize > 0 ? m_descText.fontSize : 22;
+                    m_descText.resizeTextForBestFit = true;
+                    m_descText.resizeTextMinSize = 14;
+                    m_descText.resizeTextMaxSize = maxSz;
+                    m_descText.text = ControlHintText;
+                }
+            }
+
+            if (m_modsPanel.BackButton != null)
+            {
+                m_modsPanel.BackButton.gameObject.SetActive(true);
+                m_modsPanel.BackButton.onClick = new Button.ButtonClickedEvent();
+                if (m_onBack != null)
+                    m_modsPanel.BackButton.onClick.AddListener(m_onBack);
+            }
+
+            RebuildList();
+        }
+
+        void RebuildList()
+        {
+            if (m_modsPanel == null || m_modsPanel.SelectionItems == null || m_modsPanel.SelectionItems.Length == 0)
+                return;
+
+            if (s_fiAllocIdx != null)
+                s_fiAllocIdx.SetValue(m_modsPanel, 0);
+
+            for (int i = 0; i < m_modsPanel.SelectionItems.Length; i++)
+            {
+                GenericSelectionItem it = m_modsPanel.SelectionItems[i];
+                if (it != null) it.gameObject.SetActive(false);
+            }
+
+            Transform bp = m_modsPanel.SelectionItems[0].transform.parent;
+            if (bp != null)
+            {
+                VerticalLayoutGroup vlg = bp.GetComponent<VerticalLayoutGroup>();
+                if (vlg != null) vlg.spacing = 10f;
+            }
+
+            m_visibleMods.Clear();
+            m_visibleButtons.Clear();
+            m_configBtnItem = null;
+
+            int total = s_mods.Count;
+            int totalPages = Mathf.Max(1, (total + PageSize - 1) / PageSize);
+            m_page = Mathf.Clamp(m_page, 0, totalPages - 1);
+            int start = m_page * PageSize;
+            int end = Mathf.Min(total, start + PageSize);
+
+            GenericSelectionItem firstItem = null;
+            GenericSelectionItem focusItem = null;
+            ModRecord focusMod = null;
+
+            for (int idx = start; idx < end; idx++)
+            {
+                ModRecord rec = s_mods[idx];
+                GenericSelectionItem item = m_modsPanel.AllocateGenericSelectionItem();
+                if (item == null) break;
+
+                PrepareItem(item, 54f);
+                if (item.Checkbox != null) item.Checkbox.SetActive(true);
+                if (item.CheckboxCheck != null) item.CheckboxCheck.SetActive(rec.Enabled);
+                if (item.Label != null) item.Label.text = FormatModLabel(rec);
+
+                ModRecord capturedRec = rec;
+                GenericSelectionItem capturedItem = item;
+                if (item.Button != null)
+                {
+                    item.Button.event_OnButtonSelected += delegate { SelectMod(capturedRec); };
+                    item.Button.onClick = new Button.ButtonClickedEvent();
+                    item.Button.onClick.AddListener(delegate
                     {
-                        m_fallbackOpen = false;
-                        OpenModsUI(-1);
+                        SetModEnabled(capturedRec.Id, !capturedRec.Enabled);
+                        if (capturedItem.CheckboxCheck != null)
+                            capturedItem.CheckboxCheck.SetActive(capturedRec.Enabled);
+                        if (capturedItem.Label != null)
+                            capturedItem.Label.text = FormatModLabel(capturedRec);
+                        SelectMod(capturedRec);
+                    });
+                    m_visibleMods.Add(rec);
+                    m_visibleButtons.Add(item.Button.gameObject);
+                }
+
+                if (firstItem == null) firstItem = item;
+                if (!string.IsNullOrEmpty(m_selectedModId) &&
+                    string.Equals(rec.Id, m_selectedModId, StringComparison.OrdinalIgnoreCase))
+                {
+                    focusItem = item;
+                    focusMod = rec;
+                }
+            }
+
+            // Botao nativo estilo Forge "Configurar Mod Selecionado" sensivel ao estado do mod focado
+            m_configBtnItem = m_modsPanel.AllocateGenericSelectionItem();
+            if (m_configBtnItem != null)
+            {
+                PrepareItem(m_configBtnItem, 50f);
+                if (m_configBtnItem.Checkbox != null) m_configBtnItem.Checkbox.SetActive(false);
+                if (m_configBtnItem.Label != null) m_configBtnItem.Label.text = "CONFIGURAR MOD SELECIONADO  ►";
+                if (m_configBtnItem.Button != null)
+                {
+                    m_configBtnItem.Button.event_OnButtonSelected += delegate
+                    {
+                        SetDescriptionText(ConfigButtonHoverText);
+                    };
+                    m_configBtnItem.Button.onClick = new Button.ButtonClickedEvent();
+                    m_configBtnItem.Button.onClick.AddListener(delegate
+                    {
+                        OpenSelectedModConfig();
+                    });
+                }
+            }
+
+            if (totalPages > 1)
+            {
+                GenericSelectionItem pageItem = m_modsPanel.AllocateGenericSelectionItem();
+                if (pageItem != null)
+                {
+                    PrepareItem(pageItem, 48f);
+                    if (pageItem.Checkbox != null) pageItem.Checkbox.SetActive(false);
+                    if (pageItem.Label != null)
+                        pageItem.Label.text = "PÁGINA " + (m_page + 1) + "/" + totalPages + "  (PRÓXIMA >>)";
+                    if (pageItem.Button != null)
+                    {
+                        pageItem.Button.event_OnButtonSelected += delegate
+                        {
+                            SetDescriptionText("Clique para avançar para a próxima página de mods.");
+                        };
+                        pageItem.Button.onClick = new Button.ButtonClickedEvent();
+                        pageItem.Button.onClick.AddListener(delegate
+                        {
+                            m_page = (m_page + 1) % totalPages;
+                            m_selectedModId = null;
+                            RebuildList();
+                        });
+                    }
+                    if (firstItem == null) firstItem = pageItem;
+                }
+            }
+
+            GenericSelectionItem targetItem = focusItem != null ? focusItem : firstItem;
+            ModRecord targetMod = focusMod != null ? focusMod : ((start < end) ? s_mods[start] : null);
+            if (targetItem != null && targetItem.Button != null)
+            {
+                m_modsPanel.FirstSelected = targetItem.Button;
+                ForceSelection(targetItem.Button.gameObject);
+                if (targetMod != null)
+                    SelectMod(targetMod);
+                else
+                    UpdateConfigButtonState(null);
+            }
+            else
+            {
+                UpdateConfigButtonState(null);
+            }
+        }
+
+        void UpdateConfigButtonState(ModRecord rec)
+        {
+            if (m_configBtnItem == null) return;
+            bool canConfig = rec != null && rec.ConfigCreator != null;
+            if (m_configBtnItem.Button != null)
+                m_configBtnItem.Button.interactable = canConfig;
+            CanvasGroup cg = m_configBtnItem.GetComponent<CanvasGroup>();
+            if (cg == null)
+                cg = m_configBtnItem.gameObject.AddComponent<CanvasGroup>();
+            cg.alpha = canConfig ? 1f : 0.45f;
+        }
+
+        static string FormatLocalizedSide(string rawSide)
+        {
+            if (string.Equals(rawSide, "coop-synced", StringComparison.OrdinalIgnoreCase))
+                return "Sincronizado Coop";
+            return "Somente Cliente";
+        }
+
+        void SelectMod(ModRecord rec)
+        {
+            m_selectedMod = rec;
+            if (rec != null)
+                m_selectedModId = rec.Id;
+
+            UpdateConfigButtonState(rec);
+            SetDescriptionText(ControlHintText);
+
+            if (rec == null) return;
+
+            bool hasConfig = rec.ConfigCreator != null;
+            bool restartPending = (rec.RequiresRestart && rec.Enabled != rec.Active) || (rec.Enabled && !rec.Active);
+            bool hasWarning = !string.IsNullOrEmpty(rec.LastError);
+
+            string statusText;
+            Color statusColor;
+            if (restartPending)
+            {
+                statusText = rec.Enabled ? "ATIVADO (REQUER REINÍCIO)" : "DESATIVADO (REQUER REINÍCIO)";
+                statusColor = ColorStatusAmber;
+            }
+            else if (rec.Enabled && rec.Active)
+            {
+                if (hasWarning)
+                {
+                    statusText = "ATIVO (COM AVISO)";
+                    statusColor = ColorStatusAmber;
+                }
+                else
+                {
+                    statusText = "ATIVO";
+                    statusColor = ColorStatusActive;
+                }
+            }
+            else
+            {
+                statusText = "DESATIVADO";
+                statusColor = hasWarning ? ColorStatusAmber : ColorStatusDisabled;
+            }
+
+            string ver = string.IsNullOrEmpty(rec.Version) ? "1.0.0" : rec.Version;
+            string sideLabel = FormatLocalizedSide(rec.Side);
+
+            if (m_detailsBox != null)
+            {
+                if (m_detailsBox.DetailsLabel != null)
+                {
+                    string details =
+                        (rec.Name ?? rec.Id) +
+                        "\nVersão " + ver + "  •  " + sideLabel +
+                        "\n\n" + (rec.Description ?? "");
+                    if (hasWarning)
+                        details += "\n\nAviso: " + rec.LastError;
+                    else if (restartPending)
+                        details += "\n\nAviso: Reinicie o jogo para aplicar a alteração deste mod.";
+                    m_detailsBox.DetailsLabel.text = details;
+                }
+                if (m_detailsBox.ProgressLabel != null)
+                {
+                    m_detailsBox.ProgressLabel.color = statusColor;
+                    m_detailsBox.ProgressLabel.text = "STATUS: " + statusText + (hasConfig ? "  •  [► OPÇÕES]" : "");
+                }
+            }
+        }
+
+        void OpenSelectedModConfig()
+        {
+            ModRecord target = m_selectedMod;
+            if (target == null && m_visibleMods.Count > 0) target = m_visibleMods[0];
+            if (target == null || target.ConfigCreator == null || m_modsPanel == null)
+            {
+                SetDescriptionText("Este mod não possui opções de configuração.");
+                return;
+            }
+
+            m_selectedMod = target;
+            m_selectedModId = target.Id;
+
+            PanelController subCtrl = null;
+            UnityAction onSubBack = delegate
+            {
+                if (subCtrl != null)
+                {
+                    subCtrl.CleanUp();
+                    subCtrl = null;
+                }
+                m_subController = null;
+                if (m_modsPanel != null) m_modsPanel.Show();
+                RebuildList();
+            };
+
+            m_modsPanel.Hide();
+            subCtrl = target.ConfigCreator(onSubBack);
+            if (subCtrl != null)
+            {
+                m_subController = subCtrl;
+                subCtrl.Initialize();
+            }
+            else
+            {
+                m_modsPanel.Show();
+            }
+        }
+
+        public override void CleanUp()
+        {
+            if (m_subController != null)
+            {
+                m_subController.CleanUp();
+                m_subController = null;
+            }
+            if (s_activeModsPanel == m_modsPanel)
+                s_activeModsPanel = null;
+            IsNativeUiOpen = false;
+            base.CleanUp();
+        }
+
+        static void PrepareItem(GenericSelectionItem item, float height)
+        {
+            if (item == null) return;
+            FarewellLoaderHost.DisableLocalizeComponents(item.gameObject);
+            if (item.Localization != null) item.Localization.enabled = false;
+
+            CanvasGroup cg = item.GetComponent<CanvasGroup>();
+            if (cg != null) cg.alpha = 1f;
+
+            if (item.Button != null)
+            {
+                item.Button.interactable = true;
+                item.Button.SetDescriptionLocalizationKey("");
+                if (s_fiDescLoc != null)
+                {
+                    try { s_fiDescLoc.SetValue(item.Button, null); } catch { }
+                }
+                if (s_fiOnBtnSelected != null)
+                {
+                    try { s_fiOnBtnSelected.SetValue(item.Button, null); } catch { }
+                }
+                if (s_fiOnBtnDeselected != null)
+                {
+                    try { s_fiOnBtnDeselected.SetValue(item.Button, null); } catch { }
+                }
+            }
+
+            HorizontalLayoutGroup hlg = item.GetComponentInChildren<HorizontalLayoutGroup>(true);
+            if (hlg != null && hlg.padding != null && hlg.padding.right > 40)
+            {
+                hlg.padding.right = 40;
+                LayoutRebuilder.MarkLayoutForRebuild(hlg.transform as RectTransform);
+            }
+
+            if (item.Label != null)
+            {
+                item.Label.resizeTextForBestFit = true;
+                item.Label.resizeTextMinSize = 16;
+                item.Label.resizeTextMaxSize = 26;
+                item.Label.horizontalOverflow = HorizontalWrapMode.Wrap;
+                item.Label.verticalOverflow = VerticalWrapMode.Truncate;
+            }
+
+            LayoutElement le = item.GetComponent<LayoutElement>();
+            if (le == null) le = item.gameObject.AddComponent<LayoutElement>();
+            le.preferredHeight = height;
+            le.minHeight = height;
+        }
+
+        static string FormatModLabel(ModRecord rec)
+        {
+            if (rec == null) return "";
+            string suffix = "";
+            if (rec.RequiresRestart && rec.Enabled != rec.Active)
+                suffix = "  [REINICIAR]";
+            else if (!string.IsNullOrEmpty(rec.LastError))
+                suffix = "  [AVISO]";
+            return (rec.Name ?? rec.Id) + suffix;
+        }
+
+        void SetDescriptionText(string msg)
+        {
+            if (m_descText == null) return;
+            if (m_modsPanel != null && m_modsPanel.DescriptionBar != null && !m_modsPanel.DescriptionBar.activeSelf)
+                m_modsPanel.DescriptionBar.SetActive(true);
+            if (!m_descText.gameObject.activeSelf)
+                m_descText.gameObject.SetActive(true);
+            m_descText.text = msg ?? "";
+        }
+
+        protected override void UpdateController()
+        {
+            if (m_subController != null)
+            {
+                m_subController.Update();
+                return;
+            }
+
+            base.UpdateController();
+            ApplicationManager app = ApplicationManager.Instance;
+            PlayerInput pi = app != null ? app.PlayerInput : null;
+            bool closePressed = (pi != null && pi.MenuClose != null && pi.MenuClose.WasPressed) || Input.GetKeyDown(KeyCode.Escape);
+            if (closePressed)
+            {
+                if (pi != null && pi.MenuClose != null)
+                    pi.MenuClose.ClearInputState();
+                if (m_onBack != null)
+                    m_onBack.Invoke();
+                return;
+            }
+
+            bool dpadRight = pi != null && pi.DPadRight != null && pi.DPadRight.WasPressed;
+            bool openCfg = Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.D) || dpadRight;
+            if (openCfg && EventSystem.current != null && EventSystem.current.currentSelectedGameObject != null)
+            {
+                GameObject sel = EventSystem.current.currentSelectedGameObject;
+                for (int i = 0; i < m_visibleButtons.Count; i++)
+                {
+                    if (m_visibleButtons[i] == sel)
+                    {
+                        if (dpadRight)
+                            pi.DPadRight.ClearInputState();
+                        m_selectedMod = m_visibleMods[i];
+                        if (m_selectedMod != null)
+                            m_selectedModId = m_selectedMod.Id;
+                        OpenSelectedModConfig();
+                        break;
                     }
                 }
-                GUILayout.EndHorizontal();
-                if (!string.IsNullOrEmpty(m.Description))
-                    GUILayout.Label(m.Description);
-                if (!string.IsNullOrEmpty(m.LastError))
-                    GUILayout.Label("Aviso: " + m.LastError);
-                GUILayout.EndVertical();
             }
-            GUILayout.EndScrollView();
-
-            GUILayout.Space(6f);
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Recarregar Lista", GUILayout.Height(28f)))
-                RefreshCatalog();
-            if (GUILayout.Button("Fechar", GUILayout.Width(110f), GUILayout.Height(28f)))
-                m_fallbackOpen = false;
-            GUILayout.EndHorizontal();
-            GUILayout.EndVertical();
-            GUI.DragWindow(new Rect(0f, 0f, 520f, 24f));
         }
     }
 }
