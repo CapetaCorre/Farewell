@@ -18,11 +18,29 @@ internal static class NativeGraphicsMenu
     static readonly FieldInfo s_fiOnDeselected = typeof(ShellUIButton).GetField("event_OnButtonDeselected", BindingFlags.Instance | BindingFlags.NonPublic);
     static bool s_applied;
     static int s_openCount;
+    static GameObject s_openWitness;
 
-    public static bool IsPanelOpen { get { return s_openCount > 0; } }
+    public static bool IsPanelOpen
+    {
+        get
+        {
+            if (s_openCount <= 0) return false;
+            if (s_openWitness == null || !s_openWitness.activeInHierarchy)
+            {
+                s_openCount = 0;
+                s_openWitness = null;
+                return false;
+            }
+            return true;
+        }
+    }
 
-    internal static void NotifyPanelOpened() { s_openCount++; }
-    internal static void NotifyPanelClosed() { if (s_openCount > 0) s_openCount--; }
+    internal static void NotifyPanelOpened(GameObject witness) { s_openCount++; s_openWitness = witness; }
+    internal static void NotifyPanelClosed()
+    {
+        if (s_openCount > 0) s_openCount--;
+        if (s_openCount == 0) s_openWitness = null;
+    }
 
     public static void Apply(Harmony harmony)
     {
@@ -243,7 +261,7 @@ internal sealed class FarewellGraphicsPanelController : PanelController
         if (!m_countedOpen)
         {
             m_countedOpen = true;
-            NativeGraphicsMenu.NotifyPanelOpened();
+            NativeGraphicsMenu.NotifyPanelOpened(m_settingsPanel != null ? m_settingsPanel.gameObject : null);
         }
         if (m_settingsPanel == null) return;
 

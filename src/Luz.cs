@@ -121,6 +121,7 @@ public sealed class Farewell : MonoBehaviour
     int lastMenuSceneHash = int.MinValue;
     Type lastMenuStateType;
     readonly FarewellInputLock overlayInput = new FarewellInputLock();
+    bool nativeUiOpen;
 
     void Awake()
     {
@@ -259,7 +260,7 @@ public sealed class Farewell : MonoBehaviour
         }
         catch (Exception ex)
         {
-            Debug.LogWarning("[Luz] HarmonyX indisponivel (modo legado sem Doorstop): " + ex.Message);
+            Debug.LogWarning("[Luz] Falha ao aplicar patches Harmony: " + ex);
         }
     }
 
@@ -285,7 +286,7 @@ public sealed class Farewell : MonoBehaviour
         ping.Muted = cfg.PingMuted;
         ping.Scale = cfg.HudScale;
         ping.Opacity = cfg.HudOpacity;
-        ping.MenuOrPhotoOpen = menu.Open || photo.IsPhotoModeActive;
+        ping.MenuOrPhotoOpen = menu.Open || photo.IsPhotoModeActive || nativeUiOpen;
         photo.ToggleKey = cfg.PhotoModeKey;
         photo.ReplayBufferEnabled = cfg.PhotoReplayBufferEnabled;
         photo.DodgeTrailEnabled = cfg.DodgeTrailEnabled;
@@ -294,6 +295,18 @@ public sealed class Farewell : MonoBehaviour
     }
 
     void Update()
+    {
+        try { UpdateCore(); }
+        finally { SyncMenuInputLock(); }
+    }
+
+    void LateUpdate()
+    {
+        try { LateUpdateCore(); }
+        finally { SyncMenuInputLock(); }
+    }
+
+    void UpdateCore()
     {
         if (s_coopEnabled)
         {
@@ -327,7 +340,9 @@ public sealed class Farewell : MonoBehaviour
             overlayInput.Release();
         }
 
-        if (s_skinsEnabled && cfg.AllowInsertShortcut && Input.GetKeyDown(cfg.MenuToggleKey) && !photo.IsPhotoModeActive)
+        nativeUiOpen = NativeModConfigPanels.IsAnyNativeUiOpen();
+        if (s_skinsEnabled && cfg.AllowInsertShortcut && Input.GetKeyDown(cfg.MenuToggleKey) && !photo.IsPhotoModeActive
+            && (menu.Open || !nativeUiOpen))
         {
             if (isTransitionOrLobby)
                 Notify("Inicie a partida para abrir o painel " + cfg.MenuToggleKey);
@@ -338,9 +353,9 @@ public sealed class Farewell : MonoBehaviour
             menu.Open = false;
 
         if (s_skinsEnabled)
-            photo.HandleInput(local, cameraInGame, skins, menu.Open);
+            photo.HandleInput(local, cameraInGame, skins, menu.Open || nativeUiOpen);
         SyncMenuInputLock();
-        ping.MenuOrPhotoOpen = menu.Open || photo.IsPhotoModeActive;
+        ping.MenuOrPhotoOpen = menu.Open || photo.IsPhotoModeActive || nativeUiOpen;
         if (s_coopEnabled)
             ping.UpdateInput(cameraInGame, local, cfg.PingKey, cfg.PingConfirmKey, cfg.PingControllerButton);
 
@@ -349,65 +364,68 @@ public sealed class Farewell : MonoBehaviour
         if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) ||
             Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt)) return;
 
-        if (s_graphicsEnabled && Input.GetKeyDown(KeyCode.F4))
+        if (!nativeUiOpen)
         {
-            cfg.VisualEnabled = !cfg.VisualEnabled;
-            if (!cfg.VisualEnabled) visual.Restore();
-            next = 0;
-            Notify(cfg.VisualEnabled ? "Visual v3" : "Visual original");
-        }
-        if (s_coopEnabled && Input.GetKeyDown(KeyCode.F5))
-        {
-            cfg.Ps5Icons = !cfg.Ps5Icons;
-            if (!cfg.Ps5Icons) icons.Restore();
-            else lastIconScene = int.MinValue;
-            next = 0;
-            Notify(cfg.Ps5Icons ? "PlayStation 5" : "Ícones originais");
-        }
-        if (s_coopEnabled && Input.GetKeyDown(KeyCode.F6))
-        {
-            if (!preview)
+            if (s_graphicsEnabled && Input.GetKeyDown(KeyCode.F4))
             {
-                preview = true;
-                Notify("Prévia HUD (F6 alterna cenários)");
+                cfg.VisualEnabled = !cfg.VisualEnabled;
+                if (!cfg.VisualEnabled) visual.Restore();
+                next = 0;
+                Notify(cfg.VisualEnabled ? "Visual v3" : "Visual original");
             }
-            else
+            if (s_coopEnabled && Input.GetKeyDown(KeyCode.F5))
             {
-                duo.CyclePreviewScenario();
+                cfg.Ps5Icons = !cfg.Ps5Icons;
+                if (!cfg.Ps5Icons) icons.Restore();
+                else lastIconScene = int.MinValue;
+                next = 0;
+                Notify(cfg.Ps5Icons ? "PlayStation 5" : "Ícones originais");
             }
-        }
-        if (s_graphicsEnabled && Input.GetKeyDown(KeyCode.F9) && cfg.VisualEnabled)
-        {
-            bool ok = visual.ReloadShader();
-            Notify(ok ? "Shader HLSL recarregado" : "Erro ao compilar HLSL (mantido anterior)");
-        }
-        if (s_graphicsEnabled && Input.GetKeyDown(KeyCode.PageDown))
-        {
-            cfg.WeatherAuto = false;
-            cfg.WeatherMode = (cfg.WeatherMode + 1) % 4;
-            string[] wNames = { "Limpo", "Chuva Fraca", "Chuva Forte", "Tempestade" };
-            Notify("Clima: " + wNames[cfg.WeatherMode] + " (Auto OFF)");
-        }
-        if (s_graphicsEnabled && Input.GetKeyDown(KeyCode.PageUp))
-        {
-            cfg.WeatherAuto = !cfg.WeatherAuto;
-            Notify("Clima Aleatorio: " + (cfg.WeatherAuto ? "ON" : "OFF"));
-        }
-        if (s_coopEnabled && Input.GetKeyDown(KeyCode.F10) && cfg.Ps5Icons)
-        {
-            int count = icons.Export(Path.Combine(directory, "PS5"));
-            Notify("Texturas exportadas " + count);
-        }
-        if (s_coopEnabled && Input.GetKeyDown(KeyCode.F1)) Notify("Direção " + (cfg.DuoDirection = duo.direction = !duo.direction));
-        if (s_coopEnabled && Input.GetKeyDown(KeyCode.F2)) Notify("Aura " + (cfg.DuoAura = duo.aura = !duo.aura));
-        if (s_coopEnabled && Input.GetKeyDown(KeyCode.F3)) Notify("Especial " + (cfg.DuoSpecial = duo.special = !duo.special));
-        if (s_coopEnabled && Input.GetKeyDown(KeyCode.F11))
-        {
-            cfg.DuoOnline = duo.ToggleSharing();
-            ping.SetSharing(cfg.DuoOnline);
-            skinSync.SetSharing(cfg.DuoOnline && cfg.DuoShareSkin);
-            if (!cfg.DuoOnline) RestoreAllRemoteSkins();
-            Notify("Squad online " + cfg.DuoOnline);
+            if (s_coopEnabled && Input.GetKeyDown(KeyCode.F6))
+            {
+                if (!preview)
+                {
+                    preview = true;
+                    Notify("Prévia HUD (F6 alterna cenários)");
+                }
+                else
+                {
+                    duo.CyclePreviewScenario();
+                }
+            }
+            if (s_graphicsEnabled && Input.GetKeyDown(KeyCode.F9) && cfg.VisualEnabled)
+            {
+                bool ok = visual.ReloadShader();
+                Notify(ok ? "Shader HLSL recarregado" : "Erro ao compilar HLSL (mantido anterior)");
+            }
+            if (s_graphicsEnabled && Input.GetKeyDown(KeyCode.PageDown))
+            {
+                cfg.WeatherAuto = false;
+                cfg.WeatherMode = (cfg.WeatherMode + 1) % 4;
+                string[] wNames = { "Limpo", "Chuva Fraca", "Chuva Forte", "Tempestade" };
+                Notify("Clima: " + wNames[cfg.WeatherMode] + " (Auto OFF)");
+            }
+            if (s_graphicsEnabled && Input.GetKeyDown(KeyCode.PageUp))
+            {
+                cfg.WeatherAuto = !cfg.WeatherAuto;
+                Notify("Clima Aleatorio: " + (cfg.WeatherAuto ? "ON" : "OFF"));
+            }
+            if (s_coopEnabled && Input.GetKeyDown(KeyCode.F10) && cfg.Ps5Icons)
+            {
+                int count = icons.Export(Path.Combine(directory, "PS5"));
+                Notify("Texturas exportadas " + count);
+            }
+            if (s_coopEnabled && Input.GetKeyDown(KeyCode.F1)) Notify("Direção " + (cfg.DuoDirection = duo.direction = !duo.direction));
+            if (s_coopEnabled && Input.GetKeyDown(KeyCode.F2)) Notify("Aura " + (cfg.DuoAura = duo.aura = !duo.aura));
+            if (s_coopEnabled && Input.GetKeyDown(KeyCode.F3)) Notify("Especial " + (cfg.DuoSpecial = duo.special = !duo.special));
+            if (s_coopEnabled && Input.GetKeyDown(KeyCode.F11))
+            {
+                cfg.DuoOnline = duo.ToggleSharing();
+                ping.SetSharing(cfg.DuoOnline);
+                skinSync.SetSharing(cfg.DuoOnline && cfg.DuoShareSkin);
+                if (!cfg.DuoOnline) RestoreAllRemoteSkins();
+                Notify("Squad online " + cfg.DuoOnline);
+            }
         }
 
         if (Input.GetKeyDown(KeyCode.F7) && local && frame == 0 && !measuring)
@@ -505,7 +523,7 @@ public sealed class Farewell : MonoBehaviour
         }
     }
 
-    void LateUpdate()
+    void LateUpdateCore()
     {
         if (!vsyncBackedUp)
         {
@@ -777,6 +795,15 @@ public sealed class Farewell : MonoBehaviour
     {
         if (menu.Open || photo.IsPhotoModeActive) overlayInput.Acquire(menu.Open);
         else overlayInput.Release();
+    }
+
+    internal bool ToggleDuoOnlineFromNative()
+    {
+        cfg.DuoOnline = duo.ToggleSharing();
+        ping.SetSharing(cfg.DuoOnline);
+        skinSync.SetSharing(cfg.DuoOnline && cfg.DuoShareSkin);
+        if (!cfg.DuoOnline) RestoreAllRemoteSkins();
+        return cfg.DuoOnline;
     }
 
     void RestoreAllRemoteSkins()

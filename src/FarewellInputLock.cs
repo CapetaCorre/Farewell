@@ -38,6 +38,7 @@ internal sealed class FarewellInputLock
     EventSystem events;
     BaseInputModule[] modules;
     FarewellModalModule sink;
+    GameObject savedSelection;
     bool held, restoreFlag, restoreActions, visible;
     CursorLockMode cursorMode;
 
@@ -94,6 +95,7 @@ internal sealed class FarewellInputLock
         var active = EventSystem.current;
         if (active != null && active.currentSelectedGameObject != null)
         {
+            if (savedSelection == null) savedSelection = active.currentSelectedGameObject;
             active.SetSelectedGameObject(null);
         }
         if (events != null && (!events || !events.isActiveAndEnabled))
@@ -153,12 +155,20 @@ internal sealed class FarewellInputLock
     {
         s_modalActive = false;
         s_menuOpen = false;
-        s_releaseUntilFrame = Time.frameCount + 1;
 
         if (!held) return;
+        s_releaseUntilFrame = Time.frameCount + 1;
         ReleaseActions();
         ReleaseState();
         ReleaseModules();
+        GameObject toRestore = savedSelection;
+        savedSelection = null;
+        if (toRestore != null && toRestore.activeInHierarchy)
+        {
+            EventSystem es = EventSystem.current;
+            if (es != null && es.currentSelectedGameObject == null)
+                es.SetSelectedGameObject(toRestore);
+        }
         Cursor.lockState = cursorMode;
         Cursor.visible = visible;
         held = false;

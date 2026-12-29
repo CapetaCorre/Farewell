@@ -1489,43 +1489,48 @@ internal sealed class PhotoReplayManager
         confirmOverwriteCover = false;
         pendingCaptureKind = 0;
 
-        SetGameCanvasesHidden(false);
-
-        for (int i = 0; i < hiddenLivePlayerRenderers.Count; i++)
+        try
         {
-            if (hiddenLivePlayerRenderers[i] != null)
-                hiddenLivePlayerRenderers[i].enabled = true;
-        }
-        hiddenLivePlayerRenderers.Clear();
+            SetGameCanvasesHidden(false);
 
-        for (int i = 0; i < hiddenLiveVfxRenderers.Count; i++)
-        {
-            if (hiddenLiveVfxRenderers[i] != null)
-                hiddenLiveVfxRenderers[i].enabled = true;
-        }
-        hiddenLiveVfxRenderers.Clear();
+            for (int i = 0; i < hiddenLivePlayerRenderers.Count; i++)
+            {
+                if (hiddenLivePlayerRenderers[i] != null)
+                    hiddenLivePlayerRenderers[i].enabled = true;
+            }
+            hiddenLivePlayerRenderers.Clear();
 
-        DestroyActor(ref photoPuppet);
+            for (int i = 0; i < hiddenLiveVfxRenderers.Count; i++)
+            {
+                if (hiddenLiveVfxRenderers[i] != null)
+                    hiddenLiveVfxRenderers[i].enabled = true;
+            }
+            hiddenLiveVfxRenderers.Clear();
 
-        if (activeCamera != null)
-        {
-            activeCamera.transform.position = savedCamPos;
-            activeCamera.transform.rotation = savedCamRot;
-            activeCamera.fieldOfView = savedCamFov;
-        }
-        if (savedRwbyCamera != null)
-        {
-            savedRwbyCamera.enabled = savedRwbyCamEnabled;
-            savedRwbyCamera = null;
-        }
-        activeCamera = null;
+            DestroyActor(ref photoPuppet);
 
-        if (disabledPlayerScript != null)
-        {
-            disabledPlayerScript.enabled = true;
-            disabledPlayerScript = null;
+            if (activeCamera != null)
+            {
+                activeCamera.transform.position = savedCamPos;
+                activeCamera.transform.rotation = savedCamRot;
+                activeCamera.fieldOfView = savedCamFov;
+            }
+            if (savedRwbyCamera != null)
+            {
+                savedRwbyCamera.enabled = savedRwbyCamEnabled;
+                savedRwbyCamera = null;
+            }
+            activeCamera = null;
         }
-        Time.timeScale = savedTimeScale;
+        finally
+        {
+            if (disabledPlayerScript != null)
+            {
+                disabledPlayerScript.enabled = true;
+                disabledPlayerScript = null;
+            }
+            Time.timeScale = savedTimeScale;
+        }
 
         if (!string.IsNullOrEmpty(restoreNotice))
         {

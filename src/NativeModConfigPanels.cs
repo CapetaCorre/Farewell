@@ -17,18 +17,55 @@ internal static class NativeModConfigPanels
     static int s_selectedSwitchHeroIdx;
     static readonly int[] s_botSlotHeroIdx = { 1, 2, 3 };
     static int s_openCount;
+    static GameObject s_openWitness;
 
-    public static bool IsPanelOpen { get { return s_openCount > 0; } }
+    public static bool IsPanelOpen
+    {
+        get
+        {
+            if (s_openCount <= 0) return false;
+            if (s_openWitness == null || !s_openWitness.activeInHierarchy)
+            {
+                s_openCount = 0;
+                s_openWitness = null;
+                return false;
+            }
+            return true;
+        }
+    }
 
-    internal static void NotifyPanelOpened() { s_openCount++; }
-    internal static void NotifyPanelClosed() { if (s_openCount > 0) s_openCount--; }
+    internal static void NotifyPanelOpened(GameObject witness) { s_openCount++; s_openWitness = witness; }
+    internal static void NotifyPanelClosed()
+    {
+        if (s_openCount > 0) s_openCount--;
+        if (s_openCount == 0) s_openWitness = null;
+    }
+
+    // Consulta unica usada pelo Luz para bloquear atalhos enquanto um painel nativo esta aberto.
+    // Nunca lanca; na duvida retorna false (fail-open).
+    internal static bool IsAnyNativeUiOpen()
+    {
+        try
+        {
+            return IsPanelOpen || NativeGraphicsMenu.IsPanelOpen || FarewellLoaderBridge.IsNativeUiOpen();
+        }
+        catch { return false; }
+    }
 
     public static void RegisterAll()
     {
-        FarewellLoaderBridge.TryRegisterModConfigPanel("farewell.graphics", NativeGraphicsMenu.CreatePanel);
-        FarewellLoaderBridge.TryRegisterModConfigPanel("farewell.skins", CreateSkinsPanel);
-        FarewellLoaderBridge.TryRegisterModConfigPanel("farewell.solo", CreateSoloPanel);
-        FarewellLoaderBridge.TryRegisterModConfigPanel("farewell.coop", CreateCoopPanel);
+        int ok = 0;
+        if (FarewellLoaderBridge.TryRegisterModConfigPanel("farewell.graphics", NativeGraphicsMenu.CreatePanel)) ok++;
+        if (FarewellLoaderBridge.TryRegisterModConfigPanel("farewell.skins", CreateSkinsPanel)) ok++;
+        if (FarewellLoaderBridge.TryRegisterModConfigPanel("farewell.solo", CreateSoloPanel)) ok++;
+        if (FarewellLoaderBridge.TryRegisterModConfigPanel("farewell.coop", CreateCoopPanel)) ok++;
+
+        if (FarewellLoaderBridge.IsLoaderAvailable())
+        {
+            string msg = "[Farewell] Paineis de configuracao registrados: " + ok + "/4";
+            if (ok < 4) Debug.LogWarning(msg);
+            else Debug.Log(msg);
+        }
     }
 
     static PanelController CreateSkinsPanel(UnityAction onBack)
@@ -488,9 +525,7 @@ internal static class NativeModConfigPanels
             GetChecked = delegate { return cfg.DuoOnline; },
             OnActivate = delegate
             {
-                cfg.DuoOnline = fw.DuoMgr.ToggleSharing();
-                fw.PingMgr.SetSharing(cfg.DuoOnline);
-                fw.SkinSyncMgr.SetSharing(cfg.DuoOnline && cfg.DuoShareSkin);
+                fw.ToggleDuoOnlineFromNative();
             }
         });
 
@@ -573,7 +608,6 @@ internal sealed class NativeModOptionListController : PanelController
         public string Description;
         public string StatusTag;
         public bool HasCheckbox;
-        public bool Checked;
         public Func<string> GetLabel;
         public Func<bool> GetChecked;
         public Func<string> GetStatusTag;
@@ -581,7 +615,7 @@ internal sealed class NativeModOptionListController : PanelController
         public Action<int> OnStep;
 
         public string ResolveLabel() { return GetLabel != null ? GetLabel() : (Label ?? ""); }
-        public bool ResolveChecked() { return GetChecked != null ? GetChecked() : Checked; }
+        public bool ResolveChecked() { return GetChecked != null && GetChecked(); }
         public string ResolveStatusTag() { return GetStatusTag != null ? GetStatusTag() : (StatusTag ?? ""); }
     }
 
@@ -640,7 +674,7 @@ internal sealed class NativeModOptionListController : PanelController
         if (!m_countedOpen)
         {
             m_countedOpen = true;
-            NativeModConfigPanels.NotifyPanelOpened();
+            NativeModConfigPanels.NotifyPanelOpened(m_optPanel != null ? m_optPanel.gameObject : null);
         }
         if (m_optPanel == null) return;
 
