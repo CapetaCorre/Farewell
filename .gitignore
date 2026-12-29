@@ -24,5 +24,11 @@ Labubu-*.png
 inspect.ps1
 marca.py
 marcas.py
-loader/
+loader/BepInExLoader.cs
+launcher/
+anime4k/
+instalar-cnn.ps1
+tools/
 Farewell.svg
+
+tools/__pycache__/

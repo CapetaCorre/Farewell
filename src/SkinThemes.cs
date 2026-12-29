@@ -924,12 +924,12 @@ internal sealed class SkinThemesManager
     }
 
     /// <summary>
-    /// Overload retrocompativel chamado pelo Luz.cs atual (auto-consulta gvkModAPI.GameManager.LocalPlayer para a porcentagem de Aura!).
+    /// Overload retrocompativel chamado pelo Luz.cs atual (auto-consulta GameBridge.GameManager.LocalPlayer para a porcentagem de Aura!).
     /// </summary>
     public void Tick(string currentSkinId, bool bothSpecialsReady, bool rescueJustCompleted)
     {
         PlayerCharacter lp = null;
-        var gm = gvkModAPI.GameManager;
+        var gm = GameBridge.GameManager;
         if (gm != null) lp = gm.LocalPlayer;
         Tick(currentSkinId, lp, bothSpecialsReady, rescueJustCompleted);
     }
@@ -1006,7 +1006,7 @@ internal sealed class SkinThemesManager
             return;
 
         // Para o jogador local usa o valor suavizado com flicker de quebra
-        var gm = gvkModAPI.GameManager;
+        var gm = GameBridge.GameManager;
         if (gm != null && gm.LocalPlayer != null && ReferenceEquals(actor, gm.LocalPlayer))
         {
             emissionColor = currentAuraGlow;

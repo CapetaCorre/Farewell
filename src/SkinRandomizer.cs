@@ -33,7 +33,7 @@ internal sealed class SkinRandomizer
         public int InstanceId;
         public bool IsBossCandidate;
         public string LastSkinId = "";
-        public readonly SkinManager Manager = new SkinManager();
+        public SkinManager Manager;
     }
 
     // PRNG deterministico xorshift32 (zero-GC, independente de UnityEngine.Random global!)
@@ -178,8 +178,6 @@ internal sealed class SkinRandomizer
     public void Initialize(string modDirectory)
     {
         baseDirectory = modDirectory;
-        for (int i = 0; i < MaxChaosSlots; i++)
-            chaosSlots[i].Manager.Initialize(modDirectory);
     }
 
     /// <summary>
@@ -452,7 +450,7 @@ internal sealed class SkinRandomizer
             while (pendingChaosRollSlots.Count > 0 && processed < MaxSwapsPerRollBatch)
             {
                 int slotIdx = pendingChaosRollSlots.Dequeue();
-                if (ApplyRandomSkinToChaosSlot(slotIdx, cfg))
+                if (ApplyRandomSkinToChaosSlot(slotIdx, cfg, localSkins))
                     processed++;
             }
         }
@@ -467,13 +465,16 @@ internal sealed class SkinRandomizer
             ChaosActorSlot slot = chaosSlots[i];
             if (slot.Actor == null || (slot.BaseChar != null && slot.BaseChar.IsDead) || !slot.Actor.gameObject.activeInHierarchy)
             {
-                if (slot.Manager.IsApplied || slot.Actor != null)
+                if ((slot.Manager != null && slot.Manager.IsApplied) || slot.Actor != null)
                     ClearSingleChaosSlot(slot);
                 continue;
             }
-            slot.Manager.Tick();
-            if (slot.Manager.IsApplied)
-                active++;
+            if (slot.Manager != null)
+            {
+                slot.Manager.Tick();
+                if (slot.Manager.IsApplied)
+                    active++;
+            }
         }
         ActiveChaosCount = active;
     }
@@ -778,7 +779,7 @@ internal sealed class SkinRandomizer
         for (int i = 0; i < MaxChaosSlots; i++)
         {
             ChaosActorSlot s = chaosSlots[i];
-            if (s.Actor != null || s.Manager.IsApplied || s.Manager.IsCrossfading) return true;
+            if (s.Actor != null || (s.Manager != null && (s.Manager.IsApplied || s.Manager.IsCrossfading))) return true;
         }
         return false;
     }
@@ -793,7 +794,7 @@ internal sealed class SkinRandomizer
         return false;
     }
 
-    bool ApplyRandomSkinToChaosSlot(int slotIdx, LuzConfig cfg)
+    bool ApplyRandomSkinToChaosSlot(int slotIdx, LuzConfig cfg, SkinManager masterSkins)
     {
         if (slotIdx < 0 || slotIdx >= MaxChaosSlots) return false;
         ChaosActorSlot slot = chaosSlots[slotIdx];
@@ -837,6 +838,12 @@ internal sealed class SkinRandomizer
         if (filteredPickBuf.Count == 0) return false;
 
         string chosen = filteredPickBuf[NextRandomIndex(filteredPickBuf.Count, useChaosRng: true)];
+        if (slot.Manager == null)
+        {
+            slot.Manager = new SkinManager();
+            if (masterSkins != null) slot.Manager.InitializeShared(masterSkins);
+            else if (!string.IsNullOrEmpty(baseDirectory)) slot.Manager.Initialize(baseDirectory);
+        }
         float fade = Mathf.Clamp(cfg.RandomizerFadeSec, 0f, 1.2f);
         bool applied = slot.Manager.ApplyToActor(slot.Actor, chosen, hideWeaponOverride: false, crossfadeSec: fade);
         if (applied)
@@ -852,7 +859,7 @@ internal sealed class SkinRandomizer
     static void ClearSingleChaosSlot(ChaosActorSlot slot)
     {
         if (slot == null) return;
-        slot.Manager.Restore();
+        if (slot.Manager != null) slot.Manager.Restore();
         slot.Actor = null;
         slot.BaseChar = null;
         slot.InstanceId = 0;
@@ -913,6 +920,6 @@ internal sealed class SkinRandomizer
     {
         StopAndRestoreChaos();
         for (int i = 0; i < MaxChaosSlots; i++)
-            chaosSlots[i].Manager.Dispose();
+            if (chaosSlots[i].Manager != null) chaosSlots[i].Manager.Dispose();
     }
 }

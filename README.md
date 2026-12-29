@@ -27,9 +27,45 @@ Mod gráfico, de skins 3D, animações, modo foto e recursos cooperativos (até 
 
 1. Instale o **gvkModAPI** no *RWBY: Grimm Eclipse*.
 2. Baixe `Farewell_v1.3.2.zip` na aba **Releases**.
-3. Extraia `farewell.dll` e `Farewell.hlsl` dentro de:
+3. Extraia `farewell.dll`, `Farewell.hlsl` e `FarewellNeural.bin` dentro de:
    `...\SteamLibrary\steamapps\common\RWBY_GE\rwby-ge_Data\Plugins\`
 4. Abra o jogo e aperte **`Insert`** para abrir o menu (ou **`F4`** para alternar o visual e **`F12`** para o Modo Foto).
+
+## Reconstrução temporal
+
+O modo 2 usa uma CNN residual com histórico reprojetado, profundidade e normais. O modo 3 também usa [Anime4K Upscale CNN x2 S](https://github.com/bloc97/Anime4K/blob/7684e9586f8dcc738af08a1cdceb024cc184f426/glsl/Upscale/Anime4K_Upscale_CNN_x2_S.glsl) de bloc97 (MIT). A saída permanece na resolução nativa. A reprojeção acompanha a câmera. Objetos animados podem deixar rastros.
+
+Com o jogo fechado, `instalar-cnn.ps1` salva um backup e verifica as cópias. O F9 recarrega o HLSL e os pesos após a instalação da DLL compatível.
+
+Na raiz, com PyTorch CPU, Pillow e NumPy, execute `python tools/train_3d_neural.py` para treinar ou `python tools/verify_neural.py` para validar o binário existente no Windows. O treino usa os arquivos locais de registro. A validação usa 48 recortes de uma imagem separada com esferas sintéticas. A referência usa 4×4 amostras e 64 raios por ponto no plano. As métricas não medem o desempenho ou a qualidade dentro do jogo.
+
+## Texturas 3D
+
+No menu **Insert → Gráficos → Cor e lente → Texturas 3D**, escolha o modo. A reconstrução temporal e a ampliação de texturas são independentes.
+
+| Modo | Comportamento |
+|---|---|
+| 0 (padrão) | Somente anisotropia 16× |
+| 1 | CNN 2× para personagens dos jogadores e armas |
+| 2 | CNN 2× para os materiais elegíveis da cena |
+| 3 | Procura DDS por nome e usa CNN 2× quando não encontra um pacote utilizável |
+
+A fila processa até uma textura por quadro. O orçamento padrão de 256 MiB cobre as substituições, mipmaps e superfícies temporárias do upscaler. Não inclui buffers da câmera, alinhamento do driver ou recursos do jogo. O modo 3 pode carregar DDS sem o arquivo neural. Em caso de ausência dos pesos, as texturas sem DDS continuam originais. O F9 invalida o cache após uma troca bem-sucedida.
+
+### Pacotes DDS
+
+1. Com F4 ativo, use **Exportar texturas da cena (PNG)** e mantenha a cena aberta até a mensagem de conclusão no log. Confira `rwby-ge_Data/Farewell/TextureDump/manifest.tsv`. Texturas com o mesmo nome compartilham o arquivo.
+2. Em Python 64 bits com PyTorch, NumPy e Pillow 13, execute na raiz do projeto, ajustando o caminho se necessário.
+
+```powershell
+python tools/upscale_textures_ai.py "D:\SteamLibrary\steamapps\common\RWBY_GE\rwby-ge_Data\Farewell\TextureDump"
+```
+
+3. Selecione o modo 3 e use F9. O jogo lê `rwby-ge_Data/Farewell/Textures/<nome>.dds`. Para recarregar sem recompilar, alterne para 0 e volte ao modo 3.
+
+O script verifica o SHA-256 dos pesos [realesr-animevideov3 do Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0). A rede executa em blocos 4× e entrega 2× por padrão com Lanczos. Use `--scale 4` para manter a saída 4×. O exportador gera a cadeia completa de mipmaps, DXT1 para opacos e DXT5 para alfa. Os blocos seguem a orientação de memória do Unity. Arquivos DDS externos com outra orientação podem aparecer invertidos.
+
+O verificador também executa uma leitura real da saída D3D11 WARP x86, compara com PyTorch, testa pacotes válidos e inválidos e simula o ciclo de vida dos materiais. O teste de frequência usa um padrão sintético. Os números não medem qualidade visual ou tempo de quadro em jogo.
 
 ## Créditos e Desenvolvimento
 

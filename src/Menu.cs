@@ -139,15 +139,15 @@ internal sealed class LuzMenu
     GUIStyle trackStyle;
     GUIStyle thumbStyle;
 
-    static readonly string[] Tabs = { "Skins", "Gráficos", "Controles", "Perfis", "Interface" };
-    static readonly int[] Symbols = {5,1,4,2,6};
-    static readonly string[] GraphicsPages = { "Luz", "Oclusão", "Reflexos", "Cor e lente" };
+    static readonly string[] Tabs = { "Mods", "Skins", "Gráficos", "Gameplay", "Controles", "Perfis", "Interface" };
+    static readonly int[] Symbols = {6,5,1,3,4,2,0};
+    static readonly string[] GraphicsPages = { "Luz", "Oclusão", "Reflexos", "Cor e lente", "Engine" };
     static readonly string[] InputPages = { "DualSense", "Dupla e HUD", "Ping" };
     static readonly string[] LayoutNames = { "Lateral", "Faixa", "Barra rápida" };
     int graphicsPage, inputPage;
     float savedUntil, resetUntil;
     int layout;
-    readonly Vector2[] positions = new Vector2[5];
+    readonly Vector2[] positions = new Vector2[7];
     static readonly Color[] Squad = { new Color(1,.18f,.31f), new Color(.79f,.92f,1), new Color(.62f,.45f,.95f), new Color(1,.70f,.19f) };
     static readonly string[] FontNames = { "Segoe UI", "Bahnschrift", "Cascadia", "Corbel", "Padrão" };
     static readonly string[] OsFontFamilies = { "Segoe UI Variable Display", "Bahnschrift", "Cascadia Code", "Corbel", "" };
@@ -185,6 +185,8 @@ internal sealed class LuzMenu
     };
 
     static readonly string[] AoNames = { "Off", "SSAO", "GTAO", "HBAO+", "SSGI" };
+    static readonly string[] TextureNames = { "Aniso 16x", "Heróis 2x", "Cena 2x", "DDS + 2x" };
+    static readonly string[] NeuralNames = { "CAS clássico", "Direcional", "Temporal 3D", "3D + 2x" };
     static readonly string[] ToneNames = { "Natural", "ACES", "Uncharted 2", "Neutral" };
     static readonly string[] ResNames = { "Low", "Medium", "High", "VeryHigh" };
     static readonly string[] ProfileLabels = { "Meu Perfil", "Natural Vivo", "Noite", "RT Ultra" };
@@ -494,6 +496,23 @@ internal sealed class LuzMenu
     }
 
     static readonly string[] RandomizerModeNames = { "Rando (Jogáveis)", "Chaos (Todos)" };
+    static readonly string[] EnginePresetNames = { "Original", "Ultra+ Engine", "FPS Boost", "Batata / Max FPS" };
+    static readonly string[] TexLimitNames = { "1/1 (Nativa)", "1/2 (Média)", "1/4 (Leve 32-bit)" };
+    static readonly string[] AnisoModeNames = { "Desligado", "Por Textura", "Forçar 16x" };
+    static readonly string[] MsaaNames = { "Off", "2x", "4x", "8x" };
+    static readonly int[] MsaaValues = { 0, 2, 4, 8 };
+    static readonly string[] BlendWeightNames = { "1 Osso", "2 Ossos", "4 Ossos" };
+    static readonly int[] BlendWeightValues = { 1, 2, 4 };
+
+    int selectedBotCharIdx;
+    int selectedGrimmSpawnIdx;
+    string lastGameplayNotice = "";
+
+    public void SelectTab(int index)
+    {
+        tab = Mathf.Clamp(index, 0, Tabs.Length - 1);
+        scroll = positions[tab];
+    }
 
     public void Draw(LuzConfig cfg, string configPath, bool gpuGlassActive,
         BoolCallback onToggleVisual, BoolCallback onTogglePs5,
@@ -501,7 +520,8 @@ internal sealed class LuzMenu
         SkinManager skins = null, PlayerCharacter localPlayer = null, VoidCallback onExportSkin = null,
         VoidCallback onTogglePhotoMode = null, VoidCallback onToggleFittingRoom = null,
         SkinRandomizer randomizer = null, DuoSkinSync skinSync = null, SkinThemesManager themes = null,
-        Duo duo = null)
+        Duo duo = null, EngineGraphics engineGfx = null, FarewellExtras extras = null,
+        BoneAccessoriesManager accessories = null)
     {
         if (!Open) return;
         EnsureResources();
@@ -547,7 +567,7 @@ internal sealed class LuzMenu
                 GUI.Box(new Rect(1,1,winRect.width-2,winRect.height-2),GUIContent.none,heroTint);
                 GUI.color=Color.white;
             }
-            DrawWindow(cfg, configPath, onToggleVisual, onTogglePs5, onReloadShader, onTogglePreview, onToggleOnline, skins, localPlayer, onExportSkin, onTogglePhotoMode, onToggleFittingRoom, randomizer, skinSync, themes, duo);
+            DrawWindow(cfg, configPath, onToggleVisual, onTogglePs5, onReloadShader, onTogglePreview, onToggleOnline, skins, localPlayer, onExportSkin, onTogglePhotoMode, onToggleFittingRoom, randomizer, skinSync, themes, duo, engineGfx, extras, accessories);
         }
         finally
         {
@@ -588,7 +608,7 @@ internal sealed class LuzMenu
         SkinManager skins, PlayerCharacter localPlayer, VoidCallback onExportSkin,
         VoidCallback onTogglePhotoMode, VoidCallback onToggleFittingRoom,
         SkinRandomizer randomizer, DuoSkinSync skinSync, SkinThemesManager themes,
-        Duo duo)
+        Duo duo, EngineGraphics engineGfx, FarewellExtras extras, BoneAccessoriesManager accessories)
     {
         float w = winRect.width, h = winRect.height;
         Color accent = AccentBarColors[appliedAccent];
@@ -606,14 +626,14 @@ internal sealed class LuzMenu
         GUI.Label(new Rect(198,13,100,34), Farewell.BuildId, subTitleStyle);
         if (GUI.Button(new Rect(w-224,14,112,31), "Barra rápida", pillBtnStyle))
         { lastLayout = layout; cfg.MenuLayout = 2; }
-        if (GUI.Button(new Rect(w-106,14,90,31), "Fechar  Ins", pillBtnStyle)) Open = false;
+        if (GUI.Button(new Rect(w-106,14,90,31), "Fechar", pillBtnStyle)) Open = false;
         Paint(new Rect(16,59,w-32,1),new Color(1,1,1,.15f));
         bool side = layout == 0;
-        GUI.Box(side ? new Rect(12,70,147,248) : new Rect(12,64,w-24,48),GUIContent.none,railStyle);
+        GUI.Box(side ? new Rect(12,70,147,344) : new Rect(12,64,w-24,48),GUIContent.none,railStyle);
         for (int i=0;i<Tabs.Length;i++)
         {
             float step = (w-32)/Tabs.Length;
-            Rect r = side ? new Rect(16,76+i*48,139,43) : new Rect(16+i*step,68,step-2,40);
+            Rect r = side ? new Rect(16,76+i*47,139,42) : new Rect(16+i*step,68,step-2,40);
             bool active = tab == i;
             if (GUI.Button(r, GUIContent.none, GUIStyle.none) && !active)
             {
@@ -626,8 +646,16 @@ internal sealed class LuzMenu
                 GUI.Box(r,GUIContent.none,active ? frostStyle : railStyle);
             if (active) Paint(side ? new Rect(r.x,r.y+6,3,r.height-12) : new Rect(r.center.x-18,r.yMax-4,36,3), hero>0 ? accent : Squad[i%4]);
             GUI.color = active ? accent : new Color(.76f,.81f,.91f);
-            GUI.DrawTexture(new Rect(r.x+10,r.center.y-9,18,18),tabIcons[i]);
-            GUI.Label(new Rect(r.x+34,r.y,r.width-35,r.height),Tabs[i],navLabelStyle);
+            if (side)
+            {
+                GUI.DrawTexture(new Rect(r.x+10,r.center.y-9,18,18),tabIcons[i]);
+                GUI.Label(new Rect(r.x+34,r.y,r.width-35,r.height),Tabs[i],navLabelStyle);
+            }
+            else
+            {
+                GUI.DrawTexture(new Rect(r.x+6,r.center.y-8,16,16),tabIcons[i]);
+                GUI.Label(new Rect(r.x+25,r.y,r.width-26,r.height),Tabs[i],navLabelStyle);
+            }
             GUI.color = Color.white;
         }
         float left = side ? 168 : 16, top = side ? 76 : 120;
@@ -636,28 +664,35 @@ internal sealed class LuzMenu
         switch (tab)
         {
             case 0:
-                DrawSkinsTab(cfg, skins, localPlayer, onExportSkin, onTogglePhotoMode, onToggleFittingRoom, randomizer, skinSync, themes);
+                DrawModsLoaderTab(cfg, configPath);
                 break;
             case 1:
+                DrawSkinsTab(cfg, skins, localPlayer, onExportSkin, onTogglePhotoMode, onToggleFittingRoom, randomizer, skinSync, themes, accessories);
+                break;
+            case 2:
                 graphicsPage = Sections(graphicsPage,GraphicsPages);
                 if (graphicsPage == 0) DrawLightTab(cfg);
                 else if (graphicsPage == 1) DrawAoTab(cfg);
                 else if (graphicsPage == 2) DrawShaderTab(cfg);
-                else DrawPostTab(cfg);
+                else if (graphicsPage == 3) DrawPostTab(cfg);
+                else DrawEngineGraphicsTab(cfg, engineGfx, localPlayer ? Camera.main : null);
                 break;
-            case 2:
+            case 3:
+                DrawGameplaySandboxTab(cfg, localPlayer, extras, accessories);
+                break;
+            case 4:
                 inputPage = Sections(inputPage, InputPages);
                 DrawControlTab(cfg,onTogglePs5,onTogglePreview,onToggleOnline,duo);
                 break;
-            case 3: DrawProfiles(cfg,configPath,skins); break;
-            case 4: DrawConfigTab(cfg,configPath,skins); break;
+            case 5: DrawProfiles(cfg,configPath,skins); break;
+            case 6: DrawConfigTab(cfg,configPath,skins); break;
         }
         GUILayout.EndScrollView();
         GUILayout.EndArea();
         Paint(new Rect(16,h-58,w-32,1),new Color(1,1,1,.15f));
         VisualButton(16,h-45,cfg,onToggleVisual);
-        if (tab == 0 && skinSection != 0 && GUI.Button(new Rect(134,h-45,134,32),"Foto  " + cfg.PhotoModeKey,pillBtnStyle) && onTogglePhotoMode != null) onTogglePhotoMode();
-        if (tab == 1 && GUI.Button(new Rect(136,h-45,176,32), "Recarregar shader  F9", pillBtnStyle) && onReloadShader != null) onReloadShader();
+        if (tab == 1 && skinSection != 0 && GUI.Button(new Rect(134,h-45,134,32),"Foto  " + cfg.PhotoModeKey,pillBtnStyle) && onTogglePhotoMode != null) onTogglePhotoMode();
+        if (tab == 2 && GUI.Button(new Rect(136,h-45,176,32), "Recarregar shader  F9", pillBtnStyle) && onReloadShader != null) onReloadShader();
         if (GUI.Button(new Rect(w-160,h-45,144,32),Time.realtimeSinceStartup < savedUntil ? "Salvo" : "Salvar ajustes",pillActiveStyle))
         { cfg.Save(configPath); savedUntil = Time.realtimeSinceStartup + 1.6f; }
         DragHeader(new Rect(0,0,w-230,56));
@@ -803,7 +838,21 @@ internal sealed class LuzMenu
         cfg.DofIntensity = Slider("DoF (Desfoque Fundo)", cfg.DofIntensity, 0f, 1.0f);
         cfg.DofFocusDist = Slider("DoF Distância Foco", cfg.DofFocusDist, 2f, 40f, "F1");
         cfg.ChromaticAb = Slider("Aberração Cromática", cfg.ChromaticAb, 0f, 1.0f);
-        cfg.Sharpen = Slider("CAS Sharpening", cfg.Sharpen, 0f, 1.0f);
+        EndCard();
+        BeginCard("RECONSTRUÇÃO 3D");
+        cfg.NeuralRenderMode = PillSegmented(cfg.NeuralRenderMode, NeuralNames);
+        if (cfg.NeuralRenderMode == 0)
+            cfg.Sharpen = Slider("CAS clássico", cfg.Sharpen, 0f, 1f);
+        else
+            cfg.NeuralStrength = Slider(cfg.NeuralRenderMode == 1 ? "Nitidez" : "Reconstrução", cfg.NeuralStrength, 0f, 1.5f);
+        if (cfg.NeuralRenderMode >= 2)
+            cfg.NeuralAntiAlias = Slider("Confiança temporal", cfg.NeuralAntiAlias, 0f, 1f);
+        EndCard();
+        BeginCard("TEXTURAS 3D");
+        cfg.TextureUpscaleMode = PillSegmented(cfg.TextureUpscaleMode, TextureNames);
+        cfg.TextureVramBudgetMB = Mathf.RoundToInt(Slider("VRAM (MB)",cfg.TextureVramBudgetMB,32f,512f,"F0"));
+        if (GUILayout.Button("Exportar texturas da cena (PNG)", pillBtnStyle, GUILayout.Height(26)))
+            cfg.DumpSceneTextures = true;
         EndCard();
     }
 
@@ -880,13 +929,14 @@ internal sealed class LuzMenu
     }
 
     // ---- Skins ----
-    static readonly string[] SkinSections = { "Acervo", "Armas", "Movimento", "Sorteio", "Ajustes" };
+    static readonly string[] SkinSections = { "Acervo", "Armas", "Acessórios", "Movimento", "Sorteio", "Ajustes" };
     int skinSection;
     bool showSkinDiagnostics;
 
     void DrawSkinsTab(LuzConfig cfg, SkinManager skins, PlayerCharacter localPlayer,
         VoidCallback onExportSkin, VoidCallback onTogglePhotoMode, VoidCallback onToggleFittingRoom,
-        SkinRandomizer randomizer, DuoSkinSync skinSync, SkinThemesManager themes)
+        SkinRandomizer randomizer, DuoSkinSync skinSync, SkinThemesManager themes,
+        BoneAccessoriesManager accessories = null)
     {
         if (skins == null)
         {
@@ -914,12 +964,15 @@ internal sealed class LuzMenu
                 DrawSkinArmory(cfg, skins, themes, heroEntry, activeId, currentChar, heroName, actor);
                 break;
             case 2:
-                DrawSkinMotion(cfg, themes, activeId);
+                DrawBoneAccessoriesSection(cfg, accessories);
                 break;
             case 3:
-                DrawSkinRoll(cfg, randomizer, skinSync);
+                DrawSkinMotion(cfg, themes, activeId);
                 break;
             case 4:
+                DrawSkinRoll(cfg, randomizer, skinSync);
+                break;
+            case 5:
                 DrawSkinSettings(cfg, skins, themes, currentChar, heroEntry, onExportSkin);
                 break;
         }
@@ -1380,6 +1433,292 @@ internal sealed class LuzMenu
             if (confirm) { cfg.ResetDefaults(); resetUntil=0; }
             else resetUntil = Time.realtimeSinceStartup+4;
         }
+    }
+
+    // ---- Aba 0: Gerenciador de Mods In-Game (FarewellLoader) ----
+
+    void DrawModsLoaderTab(LuzConfig cfg, string configPath)
+    {
+        BeginCard("FAREWELL MOD LOADER  •  BASE LIMPA STEAM");
+        LabelRow("Integrado diretamente ao Menu Principal e ao Menu de Pausa (ESC). Zero GVK.", subTitleStyle);
+        GUILayout.Space(4);
+
+        bool loaderReady = FarewellLoaderBridge.IsLoaderAvailable();
+        if (!loaderReady)
+        {
+            LabelRow("FarewellLoader.dll não detectado em Managed (rodando em modo standalone).", lblStyle);
+            EndCard();
+            return;
+        }
+
+        int count = FarewellLoaderBridge.GetModCount();
+        GUILayout.BeginHorizontal();
+        LabelRow("Módulos descobertos em Plugins/ e Farewell/Mods/: " + count, lblStyle);
+        GUILayout.FlexibleSpace();
+        if (GUILayout.Button("Recarregar pasta", pillBtnStyle, GUILayout.Width(136), GUILayout.Height(24)))
+            FarewellLoaderBridge.RefreshCatalog();
+        GUILayout.EndHorizontal();
+        EndCard();
+
+        for (int i = 0; i < count; i++)
+        {
+            string id, name, desc, err;
+            bool enabled, active;
+            if (!FarewellLoaderBridge.GetModInfo(i, out id, out name, out desc, out enabled, out active, out err))
+                continue;
+
+            BeginCard(name.ToUpperInvariant() + (active ? "   •   ATIVO" : "   •   PARADO"));
+            if (!string.IsNullOrEmpty(desc))
+                LabelRow(desc, subTitleStyle);
+            if (!string.IsNullOrEmpty(err))
+                LabelRow("Aviso: " + err, subTitleStyle);
+            GUILayout.Space(4);
+
+            bool isCore = string.Equals(id, "farewell", StringComparison.OrdinalIgnoreCase);
+            bool nextOn = SwitchRow(enabled, isCore ? "Manter Farewell Core ativo" : "Carregar módulo automaticamente");
+            if (nextOn != enabled)
+            {
+                FarewellLoaderBridge.SetModEnabled(id, nextOn);
+            }
+            EndCard();
+        }
+    }
+
+    // ---- Aba Gráficos > Página 5: Opções Extras da Engine (/gfx) ----
+
+    void DrawEngineGraphicsTab(LuzConfig cfg, EngineGraphics engineGfx, Camera activeCam)
+    {
+        BeginCard("PRESETS RÁPIDOS DA ENGINE");
+        LabelRow("Ajusta distância de visão, LOD, MSAA, vegetação e texturas da Unity 5.4 (x86):", subTitleStyle);
+        GUILayout.Space(4);
+        int nextPreset = PillSegmented(cfg.EnginePreset, EnginePresetNames);
+        if (nextPreset != cfg.EnginePreset)
+        {
+            if (nextPreset == 0 && engineGfx != null)
+                engineGfx.RestoreOriginalGraphics(cfg, activeCam);
+            else
+                EngineGraphics.ApplyPresetToConfig(cfg, nextPreset);
+        }
+        GUILayout.Space(4);
+        cfg.EngineCustomEnabled = SwitchRow(cfg.EngineCustomEnabled, "Ativar controles avançados da Engine");
+        if (GUILayout.Button("Restaurar Gráficos Originais do Jogo", pillBtnStyle, GUILayout.Height(26)))
+        {
+            if (engineGfx != null) engineGfx.RestoreOriginalGraphics(cfg, activeCam);
+            else EngineGraphics.ApplyPresetToConfig(cfg, 0);
+        }
+        EndCard();
+
+        if (!cfg.EngineCustomEnabled) return;
+
+        BeginCard("CÂMERA & GEOMETRIA");
+        cfg.EngineFov = Slider("Campo de Visão (FOV)", cfg.EngineFov, 40f, 90f, "F0");
+        cfg.EngineFarClip = Slider("Distância de Visão (Far Clip)", cfg.EngineFarClip, 200f, 2000f, "F0");
+        cfg.EngineLodBias = Slider("Detalhe de Malhas (LOD Bias)", cfg.EngineLodBias, 0.35f, 3.50f, "F2");
+        cfg.EngineMaxLod = Mathf.RoundToInt(Slider("Nível Máximo de LOD (0=Ultra)", cfg.EngineMaxLod, 0f, 2f, "F0"));
+        cfg.EngineCameraShake = SwitchRow(cfg.EngineCameraShake, "Permitir tremor de câmera (Camera Shake)");
+        EndCard();
+
+        BeginCard("TEXTURAS, MSAA & ILUMINAÇÃO");
+        LabelRow("Resolução Global de Texturas (útil para economizar RAM 32-bit):", subTitleStyle, GUILayout.Height(18));
+        cfg.EngineTextureLimit = PillSegmented(cfg.EngineTextureLimit, TexLimitNames);
+        GUILayout.Space(4);
+        LabelRow("Filtro Anisotrópico:", subTitleStyle, GUILayout.Height(18));
+        cfg.EngineAnisoMode = PillSegmented(cfg.EngineAnisoMode, AnisoModeNames);
+        GUILayout.Space(4);
+        LabelRow("Anti-Aliasing Nativo (MSAA):", subTitleStyle, GUILayout.Height(18));
+        int msaaIdx = cfg.EngineMsaa >= 8 ? 3 : (cfg.EngineMsaa >= 4 ? 2 : (cfg.EngineMsaa >= 2 ? 1 : 0));
+        int nextMsaaIdx = PillSegmented(msaaIdx, MsaaNames);
+        cfg.EngineMsaa = MsaaValues[nextMsaaIdx];
+        GUILayout.Space(4);
+        cfg.EnginePixelLights = Mathf.RoundToInt(Slider("Luzes Dinâmicas por Pixel", cfg.EnginePixelLights, 0f, 8f, "F0"));
+        LabelRow("Qualidade de Ossos (Blend Weights):", subTitleStyle, GUILayout.Height(18));
+        int bwIdx = cfg.EngineBlendWeights >= 4 ? 2 : (cfg.EngineBlendWeights >= 2 ? 1 : 0);
+        cfg.EngineBlendWeights = BlendWeightValues[PillSegmented(bwIdx, BlendWeightNames)];
+        EndCard();
+
+        BeginCard("TERRENO & VEGETAÇÃO");
+        cfg.EngineSoftVegetation = SwitchRow(cfg.EngineSoftVegetation, "Vegetação Suave (Soft Vegetation)");
+        cfg.EngineTreeDistance = Slider("Distância das Árvores", cfg.EngineTreeDistance, 300f, 3200f, "F0");
+        cfg.EngineDetailDistance = Slider("Distância da Grama/Detalhes", cfg.EngineDetailDistance, 0f, 200f, "F0");
+        cfg.EngineGrassWind = Slider("Força do Vento na Grama", cfg.EngineGrassWind, 0f, 2.0f, "F2");
+        EndCard();
+    }
+
+    // ---- Seção Skins > Acessórios por Osso ----
+
+    void DrawBoneAccessoriesSection(LuzConfig cfg, BoneAccessoriesManager accessories)
+    {
+        BeginCard("ACESSÓRIOS POR OSSO (HEAD / SPINE / HAND / WEAPON)");
+        if (accessories == null)
+        {
+            LabelRow("Gerenciador de acessórios indisponível.", subTitleStyle);
+            EndCard();
+            return;
+        }
+        LabelRow("Lê arquivos .ini / .json / .obj / AssetBundles em rwby-ge_Data/Farewell/Accessories/.", subTitleStyle);
+        GUILayout.Space(4);
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("Recarregar Acessórios", pillBtnStyle, GUILayout.Height(25)))
+            accessories.RefreshCatalog(cfg.ActiveAccessories);
+        if (GUILayout.Button("Remover Todos", pillBtnStyle, GUILayout.Width(130), GUILayout.Height(25)))
+        {
+            accessories.ClearAllActive();
+            cfg.ActiveAccessories = "";
+        }
+        GUILayout.EndHorizontal();
+        EndCard();
+
+        if (accessories.Catalog.Count == 0)
+        {
+            BeginCard("NENHUM ACESSÓRIO ENCONTRADO");
+            LabelRow("Adicione arquivos .ini ou .json na pasta Farewell/Accessories.", subTitleStyle);
+            EndCard();
+            return;
+        }
+
+        BeginCard("CATÁLOGO DE ACESSÓRIOS (" + accessories.Catalog.Count + ")");
+        for (int i = 0; i < accessories.Catalog.Count; i++)
+        {
+            BoneAccessoriesManager.AccessorySpec spec = accessories.Catalog[i];
+            string label = spec.DisplayName + "   [" + spec.BoneName + " • " + spec.TargetCharacter + "]";
+            bool nextOn = SwitchRow(spec.Enabled, label);
+            if (nextOn != spec.Enabled)
+            {
+                accessories.SetAccessoryEnabled(spec.Id, nextOn);
+                cfg.ActiveAccessories = accessories.ExportActiveCsv();
+            }
+        }
+        EndCard();
+    }
+
+    // ---- Aba 3: Gameplay, Combate & Sandbox Solo ----
+
+    void DrawGameplaySandboxTab(LuzConfig cfg, PlayerCharacter localPlayer, FarewellExtras extras, BoneAccessoriesManager accessories)
+    {
+        bool isSolo = GameBridge.IsSoloMatchFast();
+
+        BeginCard("QUALIDADE DE VIDA & COMBATE");
+        cfg.AutoRealPauseSolo = SwitchRow(cfg.AutoRealPauseSolo, "Pause Real no Singleplayer ao abrir o menu ESC");
+        cfg.ShowGrimmHpNumbers = SwitchRow(cfg.ShowGrimmHpNumbers, "Exibir números de HP atual / máximo nos Grimm");
+        cfg.ShowFloatingDamage = SwitchRow(cfg.ShowFloatingDamage, "Exibir números de dano flutuantes ao acertar");
+        EndCard();
+
+        if (!string.IsNullOrEmpty(lastGameplayNotice))
+        {
+            BeginCard("STATUS");
+            LabelRow(lastGameplayNotice, lblStyle);
+            EndCard();
+        }
+
+        if (!isSolo)
+        {
+            BeginCard("SANDBOX, TROCA DE PERSONAGEM & BOT IA");
+            LabelRow("Bloqueado fora de partida solo (proteção automática para salas multiplayer justas).", subTitleStyle);
+            EndCard();
+            return;
+        }
+
+        if (extras == null) return;
+
+        // Troca de Personagem Mid-Game Solo
+        BeginCard("TROCAR PERSONAGEM MID-GAME (SOLO)");
+        List<string> heroes = extras.GetLicensedCharacterNames();
+        if (heroes.Count == 0)
+        {
+            LabelRow("Aguardando banco de personagens carregar...", subTitleStyle);
+        }
+        else
+        {
+            for (int i = 0; i < heroes.Count; i++)
+            {
+                if (i % 4 == 0) GUILayout.BeginHorizontal();
+                bool isCurrent = localPlayer != null && string.Equals(SkinManager.DetectCharacterKey(localPlayer), heroes[i], StringComparison.OrdinalIgnoreCase);
+                if (GUILayout.Button(heroes[i], isCurrent ? pillActiveStyle : pillBtnStyle, GUILayout.Height(26)))
+                {
+                    string msg;
+                    extras.SwitchCharacterMidGameSolo(i, out msg);
+                    lastGameplayNotice = msg;
+                }
+                if (i % 4 == 3 || i == heroes.Count - 1) GUILayout.EndHorizontal();
+            }
+        }
+        EndCard();
+
+        // Bot Parceiro IA Solo
+        BeginCard("PARCEIRO BOT IA SOLO");
+        LabelRow(extras.HasActiveBot ? ("Parceira ativa em combate: " + extras.ActiveBotName) : "Invoca uma aliada controlada por IA leve que te segue e ataca os Grimm próximos.", subTitleStyle);
+        GUILayout.Space(4);
+        if (heroes.Count > 0)
+        {
+            selectedBotCharIdx = Mathf.Clamp(selectedBotCharIdx, 0, heroes.Count - 1);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("<", pillBtnStyle, GUILayout.Width(32), GUILayout.Height(25)))
+                selectedBotCharIdx = (selectedBotCharIdx + heroes.Count - 1) % heroes.Count;
+            GUILayout.Label(heroes[selectedBotCharIdx], badgeStyle, GUILayout.Height(25), GUILayout.ExpandWidth(true));
+            if (GUILayout.Button(">", pillBtnStyle, GUILayout.Width(32), GUILayout.Height(25)))
+                selectedBotCharIdx = (selectedBotCharIdx + 1) % heroes.Count;
+            if (GUILayout.Button(extras.HasActiveBot ? "Trocar Bot" : "Invocar Bot", pillGreenStyle, GUILayout.Width(112), GUILayout.Height(25)))
+            {
+                string msg;
+                extras.SpawnOrReplaceBotPartnerSolo(selectedBotCharIdx, localPlayer, out msg);
+                lastGameplayNotice = msg;
+            }
+            if (extras.HasActiveBot && GUILayout.Button("Remover", pillBtnStyle, GUILayout.Width(84), GUILayout.Height(25)))
+            {
+                extras.ClearBotPartner();
+                lastGameplayNotice = "Bot IA removido.";
+            }
+            GUILayout.EndHorizontal();
+        }
+        EndCard();
+
+        // Sandbox Solo
+        BeginCard("SANDBOX SOLO & FÍSICA");
+        cfg.SoloGodMode = SwitchRow(cfg.SoloGodMode, "Modo Imortal (Aura & Vida cheias)");
+        cfg.SoloInfiniteSpecial = SwitchRow(cfg.SoloInfiniteSpecial, "Especial Infinito");
+        cfg.SoloLowGravity = SwitchRow(cfg.SoloLowGravity, "Gravidade Lunar (Low Gravity)");
+        cfg.SoloAirJump = SwitchRow(cfg.SoloAirJump, "Pulo Aéreo Livre (Air Jump no Espaço)");
+        GUILayout.BeginHorizontal();
+        cfg.SoloGameSpeed = Slider("Velocidade do Jogo", cfg.SoloGameSpeed, 0.25f, 2.00f, "F2");
+        if (GUILayout.Button("1.0x", pillBtnStyle, GUILayout.Width(48), GUILayout.Height(24)))
+            cfg.SoloGameSpeed = 1.0f;
+        GUILayout.EndHorizontal();
+
+        GUILayout.Space(4);
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("Invocar Grimm Teste", pillBtnStyle, GUILayout.Height(26)))
+        {
+            string msg;
+            extras.SpawnTestGrimmSolo(selectedGrimmSpawnIdx++, out msg);
+            lastGameplayNotice = msg;
+        }
+        if (GUILayout.Button("Eliminar Todos os Grimm", pillBtnStyle, GUILayout.Height(26)))
+        {
+            string msg;
+            extras.KillAllGrimmSolo(out msg);
+            lastGameplayNotice = msg;
+        }
+        GUILayout.EndHorizontal();
+        EndCard();
+
+        // Survival / Horde Waves & Turrets
+        BeginCard("SURVIVAL / HORDE  •  WAVES & DEFESAS");
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("Wave 10", pillBtnStyle, GUILayout.Height(25)))
+        { string m; extras.JumpToSurvivalWaveSolo(10, out m); lastGameplayNotice = m; }
+        if (GUILayout.Button("Wave 25", pillBtnStyle, GUILayout.Height(25)))
+        { string m; extras.JumpToSurvivalWaveSolo(25, out m); lastGameplayNotice = m; }
+        if (GUILayout.Button("Wave 50", pillBtnStyle, GUILayout.Height(25)))
+        { string m; extras.JumpToSurvivalWaveSolo(50, out m); lastGameplayNotice = m; }
+        GUILayout.EndHorizontal();
+        GUILayout.Space(4);
+        if (GUILayout.Button("Ativar / Reparar Security Nodes & Turrets", pillActiveStyle, GUILayout.Height(26)))
+        {
+            string m;
+            extras.ActivateAllDefenseAndTurretsSolo(out m);
+            lastGameplayNotice = m;
+        }
+        EndCard();
     }
 
     void DrawProfiles(LuzConfig cfg,string configPath,SkinManager skins)

@@ -1,8 +1,9 @@
 // Farewell.hlsl v3 — Oclusao (SSAO/GTAO/HBAO+/SSGI), SSR, Fresnel, SSS, Triplanar,
 //                      Volumetric God Rays, Tonemapping (ACES/Uncharted2/Neutral), DoF, CA e CAS.
-// Compilado em runtime pelo D3DCompiler_47.dll (vs_5_0 / ps_5_0).
+// Compilado em runtime pelo D3DCompiler_47.dll (vs_5_0 / ps_5_0 / cs_5_0).
 
 Texture2D    Tex0 : register(t0);
+Texture2D    Auxiliary : register(t2);
 Texture2D    Tex1 : register(t1);
 SamplerState Samp : register(s0);
 
@@ -26,6 +27,9 @@ cbuffer Params : register(b0)
     float4 Reserved1;
     float4 GlassRect;       // x, y, width, height (em pixels, origem topo-esquerdo)
     float4 GlassParams;     // enabled (0/1), cornerRadiusPx, whiteTint, refractionStrength
+    float4 WeatherParams;   // emissiveBoost, volumetricFogDensity, rainIntensity, wetness
+    float4 NeuralParams;    // mode, strength, history confidence, previous far plane
+    float4 PrevVP0, PrevVP1, PrevVP2, PrevVP3;
 };
 
 struct VSOut
@@ -391,6 +395,8 @@ float4 PSWorldLighting(VSOut i) : SV_TARGET
     float3 worldNormal;
     DecodeDepthNormal(i.uv, depth, worldNormal);
 
+    // A missing packed depth texture must not light the entire frame.
+    if (depth <= 0.0 && all(Tex1.Load(int3(i.pos.xy,0)).xy == 0)) return float4(col,0);
     float night = saturate(CameraParams.w);
     float3 sunDir = normalize(SunDirIntensity.xyz);
     float3 sunCol = SunColorTemp.rgb;
@@ -401,14 +407,24 @@ float4 PSWorldLighting(VSOut i) : SV_TARGET
 
     if (depth > 0.994)
     {
+        float rainSky = saturate(WeatherParams.z);
+        float flashSky = saturate(Reserved1.w);
         float sunCos = saturate(dot(viewRay, sunDir));
-        // Disco solar nitido + coroa Mie de dia, disco lunar prateado a noite
+        // Disco solar nitido + coroa Mie de dia, disco lunar prateado a noite (encobertos na tempestade)
         float sunDisc = smoothstep(0.9955, 0.9985, sunCos);
         float sunCorona = pow(sunCos, 12.0) * 0.28 + pow(sunCos, 96.0) * 0.85;
-        float3 daySkySun = sunCol * (sunDisc * 2.6 + sunCorona * max(SunDirIntensity.w, 0.5));
-        float3 nightMoon = float3(0.75, 0.86, 1.15) * (smoothstep(0.9968, 0.9988, sunCos) * 1.45 + pow(sunCos, 48.0) * 0.25);
+        float3 daySkySun = sunCol * (sunDisc * 2.6 + sunCorona * max(SunDirIntensity.w, 0.5)) * (1.0 - rainSky * 0.88);
+        float3 nightMoon = float3(0.75, 0.86, 1.15) * (smoothstep(0.9968, 0.9988, sunCos) * 1.45 + pow(sunCos, 48.0) * 0.25) * (1.0 - rainSky * 0.82);
         col += lerp(daySkySun, nightMoon, night);
-        col += ComputeSunShafts(i.uv) * 0.6;
+        col += ComputeSunShafts(i.uv) * 0.6 * (1.0 - rainSky * 0.80);
+        if (rainSky > 0.001)
+        {
+            float3 stormCloud = lerp(float3(0.11, 0.14, 0.20), float3(0.05, 0.07, 0.12), night);
+            float cloudNoise = ValueNoise(viewRay.xz / max(viewRay.y + 0.35, 0.12) * 1.6 + CameraParams.z * float2(0.04, 0.02));
+            stormCloud *= lerp(0.78, 1.25, cloudNoise);
+            col = lerp(col, stormCloud, rainSky * 0.72);
+        }
+        col += float3(0.65, 0.78, 1.0) * (flashSky * 0.85);
         return float4(col, 1.0);
     }
 
@@ -466,9 +482,40 @@ float4 PSWorldLighting(VSOut i) : SV_TARGET
     col += ComputeSSR(i.uv, worldPos, worldNormal, viewRay) * (1.0 - uiMask);
 
     float ndv = saturate(dot(worldNormal, viewDir));
-    float fresnel = pow(1.0 - ndv, 4.0) * ShaderParams2.y * (1.0 - skinMask * 0.75) * (1.0 - uiMask);
-    float3 rimCol = lerp(sunCol, float3(0.32, 0.48, 0.85), night);
-    col += fresnel * rimCol * (0.22 + 0.30 * saturate(Luma(col))) * (1.0 - smoothstep(25.0, 110.0, worldDist));
+    // Grazing reflection replaces a fraction of diffuse light. A black
+    // shadow receives no constant sun-colored pedestal.
+    float grazing = pow(1.0 - ndv, 5.0);
+    float fresnel = grazing * ShaderParams2.y * (1.0 - skinMask * 0.75) * (1.0 - uiMask);
+    float3 reflectedSky = lerp(float3(0.90, 0.96, 1.0), float3(0.38, 0.52, 0.85), night);
+    col = lerp(col, reflectedSky * Luma(col), fresnel * (1.0 - smoothstep(25.0,110.0,worldDist)));
+
+    // 6b. Piso umido: absorcao uniforme e reflexo especular suave.
+    float emissiveBoost = WeatherParams.x;
+    float volFog = WeatherParams.y;
+    float rain = saturate(WeatherParams.z);
+    float wetness = saturate(WeatherParams.w);
+    float lightning = saturate(Reserved1.w);
+
+    if (wetness > 0.001)
+    {
+        float floorMask = smoothstep(0.55, 0.85, worldNormal.y) * (1.0 - uiMask)
+                        * (1.0 - smoothstep(45.0, 125.0, worldDist));
+        float film = wetness * floorMask;
+        col *= 1.0 - 0.26 * film;
+        float gloss = pow(saturate(dot(reflect(viewRay, worldNormal), sunDir)), 28.0);
+        float wetSheen = film * (0.04 + 0.32 * pow(saturate(1.0 - ndv), 3.4));
+        float3 skyLight = lerp(float3(0.48, 0.60, 0.76), float3(0.10, 0.15, 0.25), night);
+        col += wetSheen * (skyLight + float3(0.65, 0.78, 1.0) * lightning)
+             + film * sunCol * gloss * 0.14 * (1.0 - rain * 0.7) * (1.0 - night);
+    }
+
+    // 6c. Emissive leve (antes do Bloom para alimentar o prefilter naturalmente, sem estourar UI/pele)
+    if (emissiveBoost > 0.001)
+    {
+        float lumLin = Luma(col);
+        float emMask = smoothstep(0.52, 0.98, max(maxC, lumLin)) * (0.35 + 0.65 * sat) * (1.0 - skinMask * 0.85) * (1.0 - uiMask * 0.65);
+        col += col * (emMask * emissiveBoost * 0.55);
+    }
 
     // 7. Atmospheric Scattering apenas em longa distancia (> 45m, sem lavar perto!)
     float atmosAmt = FogColorDensity.w;
@@ -476,14 +523,38 @@ float4 PSWorldLighting(VSOut i) : SV_TARGET
     {
         float heightFactor = exp(-max(worldPos.y - CameraPos.y + 4.0, 0.0) * 0.045);
         float distFog = 1.0 - exp(-max(worldDist - 45.0, 0.0) * 0.0055 * atmosAmt * lerp(0.55, 1.0, heightFactor));
-        float3 fogCol = FogColorDensity.rgb;
+        float3 fogCol = ToLinear(FogColorDensity.rgb);
         float sunFog = pow(saturate(dot(viewRay, sunDir)), 6.0) * (1.0 - night * 0.8);
         fogCol += sunCol * sunFog * 0.25 * SunScreenPos.w;
         col = lerp(col, fogCol, saturate(distFog * 0.75));
     }
 
+    // 7b. Volumetric Fog + Neblina densa de Tempestade baseada em depth real
+    float effVolFog = max(volFog, rain * 0.68);
+    if (effVolFog > 0.001)
+    {
+        float storm = smoothstep(0.25, 1.0, rain);
+        float vDist = saturate((worldDist - lerp(28.0, 3.0, storm)) / lerp(150.0, 82.0, storm));
+        float vHeight = exp(-max(worldPos.y - CameraPos.y + 3.0, 0.0) * 0.032);
+        float fogAmt = lerp(0.50, 1.0, storm) * (1.0 - exp(-vDist * vDist * (1.1 + effVolFog * 2.8))) * saturate(effVolFog) * lerp(0.68, 1.0, vHeight);
+        float3 baseFogCol = lerp(ToLinear(FogColorDensity.rgb), ToLinear(float3(0.08, 0.12, 0.20)), night * 0.75);
+        float3 stormFogCol = lerp(float3(0.14, 0.18, 0.25), float3(0.06, 0.09, 0.15), night) + float3(0.45, 0.56, 0.78) * (lightning * 0.65);
+        float3 vFogCol = lerp(baseFogCol, stormFogCol, rain * 0.85);
+
+        // Cortinas de chuva distantes no fundo do vale (35m..180m, ocluidas por depth real!)
+        if (rain > 0.25 && worldDist > 26.0)
+        {
+            float sheetFade = smoothstep(26.0, 65.0, worldDist) * (1.0 - smoothstep(160.0, 260.0, worldDist));
+            float2 sheetUv = float2(viewRay.x * 28.0 + viewRay.z * 18.0 + CameraParams.z * 1.8, viewRay.y * 6.0 - CameraParams.z * 9.5);
+            float sheet = ValueNoise(sheetUv) * 0.6 + ValueNoise(sheetUv * 2.3) * 0.4;
+            vFogCol += float3(0.12, 0.15, 0.20) * (sheet * sheetFade * rain * 0.65);
+        }
+
+        col = lerp(col, vFogCol, saturate(fogAmt * lerp(0.45, 0.72, rain)) * (1.0 - uiMask));
+    }
+
     // 8. Sun Shafts
-    col += ComputeSunShafts(i.uv);
+    col += ComputeSunShafts(i.uv) * (1.0 - rain * 0.60);
 
     // 9. Circle of Confusion (DoF real por profundidade: 0.0 perto, 1.0 fundo distante)
     float focusDist = max(PostParams.y, 2.0);
@@ -548,6 +619,218 @@ float3 Uncharted2Film(float3 x)
     return saturate(Uncharted2Partial(x * 2.0) / Uncharted2Partial(11.2));
 }
 
+// Full-resolution linear HDR. Alpha carries the original circle of confusion.
+float3 Scene(float2 uv) { return Tex0.SampleLevel(Samp, uv, 0).rgb; }
+
+float DetailMask(float depth, float3 c)
+{
+    float high = max(c.r, max(c.g, c.b));
+    float sat = (high - min(c.r, min(c.g, c.b))) / max(high, 0.001);
+    float uiMask = smoothstep(0.55, 0.85, sat) * smoothstep(0.38, 0.72, high);
+    float dist = depth * CameraParams.y;
+    float fog = max(saturate(WeatherParams.y), WeatherParams.z * 0.68)
+              * smoothstep(24.0, 115.0, dist);
+    fog = max(fog, 1.0 - exp(-max(dist - 45.0, 0.0) * 0.0055 * max(FogColorDensity.w, 0.0)));
+    return (1.0 - smoothstep(0.97, 0.994, depth)) * (1.0 - uiMask) * (1.0 - fog);
+}
+
+// MIT License
+
+// Copyright (c) 2019-2021 bloc97
+// All rights reserved.
+
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+#pragma warning(disable:3579)
+// Neural compute pipeline. OIHW float32 offsets include bias vectors.
+StructuredBuffer<float> W : register(t3);
+Texture2D History : register(t4);
+Texture2D HistoryDN : register(t5);
+RWTexture2D<float4> Output : register(u0);
+RWTexture2D<float4> NextDN : register(u1);
+groupshared float4 tile[324];
+groupshared float4 extra1[324], extra2[324], extra3[324];
+
+int2 Bound(int2 p) { return clamp(p, int2(0,0), int2(ScreenSize.xy)-1); }
+int2 Apron(uint2 group, uint j)
+{
+    return Bound(int2(group*16)+int2(j%18,j/18)-1);
+}
+float3 InputRGB(int2 p)
+{
+    float3 rgb=Tex0.Load(int3(Bound(p),0)).rgb;
+    return NeuralParams.x<0 ? rgb : ToSRGB(rgb);
+}
+
+// Texture jobs retain all four phases, including the bilinear source alpha.
+float4 PSTexture2x(VSOut i) : SV_TARGET
+{
+    uint2 p=uint2(i.pos.xy);
+    float4 base=Tex0.SampleLevel(Samp,i.uv,0);
+    float correction=Auxiliary.Load(int3(p/2,0))[(p.y%2)*2+p.x%2];
+    return float4(saturate(base.rgb+correction),base.a);
+}
+
+// Anime4K Upscale CNN x2 S. Keep the four phases packed between dispatches.
+void Upscale(uint2 p, uint2 group, uint tid, uint offset, uint channels)
+{
+    for(uint j=tid;j<324;j+=256)
+    {
+        int2 q=Apron(group,j);
+        tile[j]=channels==3 ? float4(InputRGB(q),0) : Tex0.Load(int3(q,0));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if(any(p>=uint2(ScreenSize.xy))) return;
+    float4 result=0;
+    uint origin=tid%16+18*(tid/16);
+    [unroll] for(uint k=0;k<9;k++)
+    {
+        float4 a=tile[origin+k%3+18*(k/3)];
+        [unroll] for(uint c=0;c<channels;c++)
+        {
+            float v=channels==3 ? a[c%4] : max(c<4?a[c%4]:-a[c%4],0);
+            [unroll] for(uint o=0;o<4;o++)
+                result[o]+=v*W[offset+(o*channels+c)*9+k];
+        }
+    }
+    [unroll] for(uint b=0;b<4;b++) result[b]+=W[offset+4*channels*9+b];
+    Output[p]=result;
+}
+#define KERNEL(name,base,count) [numthreads(16,16,1)] void name(uint3 p:SV_DispatchThreadID,uint3 g:SV_GroupID,uint t:SV_GroupIndex){Upscale(p.xy,g.xy,t,base,count);}
+KERNEL(CSA0,0,3)
+KERNEL(CSA1,112,8)
+KERNEL(CSA2,404,8)
+KERNEL(CSA3,696,8)
+
+// Fused depth-to-space and exact 2x2 area integration, without a 4x allocation.
+float3 Subpixel(int2 p, uint phase)
+{
+    int2 d=int2(phase%2,phase/2)*2-1;
+    float3 base=lerp(lerp(InputRGB(p),InputRGB(p+int2(d.x,0)),0.25),
+                     lerp(InputRGB(p+int2(0,d.y)),InputRGB(p+d),0.25),0.25);
+    return base+Auxiliary.Load(int3(p,0))[phase];
+}
+[numthreads(16,16,1)]
+void CSInspectGrid(uint3 p:SV_DispatchThreadID)
+{
+    if(all(p.xy<uint2(ScreenSize.xy)*2))
+        Output[p.xy]=float4(Subpixel(p.xy/2,(p.y%2)*2+p.x%2),1);
+}
+float DepthAt(int2 p) { return DecodeFloatRG(Tex1.Load(int3(Bound(p),0)).zw); }
+
+// Two-pixel apron: the outer convolution taps need their own 3x3 bounds.
+groupshared float3 tileRGB[400];
+void Gather(uint j,int2 q,uint2 group)
+{
+    float2 uv=(q+0.5)*ScreenSize.zw;
+    float z; float3 n;
+    DecodeDepthNormal(uv,z,n);
+    float4 world=float4(ReconstructWorldPos(uv,z),1);
+    float4 clip=float4(dot(PrevVP0,world),dot(PrevVP1,world),dot(PrevVP2,world),dot(PrevVP3,world));
+    float2 prevUV=clip.xy/max(clip.w,1e-6)*float2(0.5,-0.5)+0.5;
+    float3 hist=0;
+    float confidence=0;
+    if(z>0 && NeuralParams.w>0 && clip.w>0 && all(prevUV>=0) && all(prevUV<1) && z<0.994)
+    {
+        float4 old=HistoryDN.Load(int3(int2(prevUV*ScreenSize.xy),0));
+        float err=abs(old.w*NeuralParams.w-clip.w);
+        if(err<=max(0.01*clip.w,NeuralParams.w/65025.0) && dot(n,old.xyz)>0.9)
+        {
+            confidence=NeuralParams.z;
+            hist=ToSRGB(History.SampleLevel(Samp,prevUV,0).rgb);
+        }
+    }
+    int2 local=q-int2(group*16)+2;
+    uint center=local.y*20+local.x;
+    float3 rgb=tileRGB[center];
+    if(confidence>0)
+    {
+        float3 low=rgb, high=rgb;
+        [unroll] for(uint k=0;k<9;k++)
+        {
+            float3 sampleRGB=tileRGB[center-21+(k/3)*20+k%3];
+            low=min(low,sampleRGB);
+            high=max(high,sampleRGB);
+        }
+        hist=clamp(hist,low-1.0/255.0,high+1.0/255.0);
+    }
+    float3 base=rgb;
+    if(NeuralParams.x>=3)
+    {
+        base=0;
+        [unroll] for(uint phase=0;phase<4;phase++) base+=Subpixel(q,phase)*0.25;
+    }
+    // Compute shaders use finite differences, including across tile boundaries.
+    tile[j]=float4(rgb,hist.x);
+    extra1[j]=float4(hist.yz,confidence,z);
+    extra2[j]=float4(DepthAt(q+int2(1,0))-z,DepthAt(q+int2(0,1))-z,n.xy);
+    extra3[j]=float4(n.z,base);
+}
+[numthreads(16,16,1)]
+void CSResolve(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID,uint tid:SV_GroupIndex)
+{
+    for(uint u=tid;u<400;u+=256)
+        tileRGB[u]=InputRGB(int2(group.xy*16)+int2(u%20,u/20)-2);
+    GroupMemoryBarrierWithGroupSync();
+    for(uint j=tid;j<324;j+=256) Gather(j,Apron(group.xy,j),group.xy);
+    GroupMemoryBarrierWithGroupSync();
+    uint2 p=id.xy;
+    if(any(p>=uint2(ScreenSize.xy))) return;
+    uint origin=tid%16+18*(tid/16);
+    uint mid=origin+19;
+    float3 delta=float3(W[2172],W[2173],W[2174]);
+    [loop] for(uint o=0;o<8;o++)
+    {
+        float h=W[2140+o];
+        [unroll] for(uint k=0;k<9;k++)
+        {
+            uint idx=origin+k%3+18*(k/3);
+            float4 v[4]={tile[idx],extra1[idx],extra2[idx],extra3[idx]};
+            [unroll] for(uint c=0;c<16;c++) h+=v[c/4][c%4]*W[988+(o*16+c)*9+k];
+        }
+        delta+=max(h,0)*float3(W[2148+o],W[2156+o],W[2164+o]);
+    }
+    float4 src=Tex0.Load(int3(p,0));
+    float3 predicted=extra3[mid].yzw+delta*DetailMask(extra1[mid].w,src.rgb);
+    float3 rgb=lerp(tile[mid].xyz,predicted,NeuralParams.y);
+    Output[p]=float4(ToLinear(saturate(rgb))+max(src.rgb-1,0),src.a);
+    NextDN[p]=float4(extra2[mid].zw,extra3[mid].x,extra1[mid].w);
+}
+
+float3 ApplyDirectionalRCAS(float2 uv)
+{
+    float2 x = float2(ScreenSize.z,0), y = float2(0,ScreenSize.w);
+    float3 c = Scene(uv);
+    float z = DecodeFloatRG(Auxiliary.SampleLevel(Samp,uv,0).zw);
+    float gain = NeuralParams.y * DetailMask(z,c);
+    if (gain <= 0.001) return c;
+    float3 w = Scene(uv-x), e = Scene(uv+x), n = Scene(uv-y), s = Scene(uv+y);
+    float3 lo = min(c,min(min(w,e),min(n,s)));
+    float3 hi = max(c,max(max(w,e),max(n,s)));
+    float2 gradient = abs(float2(Luma(e-w),Luma(s-n)));
+    float2 weights = gradient.yx + 0.012 + Luma(c) * 0.04;
+    float3 mean = ((w+e)*weights.x + (n+s)*weights.y) * (0.5 / (weights.x+weights.y));
+    float contrast = Luma(hi-lo) / (0.04 + Luma(hi));
+    float boost = gain * (NeuralParams.x < 1.5 ? 0.85 : 0.48) / (1.0 + contrast * 1.8);
+    return clamp(c + boost * (c-mean),lo,hi);
+}
+
 float3 ApplyCAS(float2 uv, float amount)
 {
     float2 t = ScreenSize.zw;
@@ -573,7 +856,13 @@ float3 GradeColor(float3 col)
     int tm = (int)(GradingParams.w + 0.5);
     if (tm == 1) col = ACESFilm(col);
     else if (tm == 2) col = Uncharted2Film(col);
-    else if (tm == 3) col = col / (1.0 + col); // Neutral Reinhard
+    else if (tm == 3)
+    {
+        // Neutral shoulder: preserve linear midtones and RGB ratios.
+        float peak = max(col.r,max(col.g,col.b));
+        float shoulder = max(peak - 0.75,0.0);
+        if (shoulder > 0) col *= (0.75 + shoulder / (1.0 + 4.0 * shoulder)) / peak;
+    }
     else
     {
         // Natural: preserva brancos puros sem acinzentar, apenas suaviza picos extremos > 1.0
@@ -588,6 +877,8 @@ float3 GradeColor(float3 col)
     // Saturacao rica
     float l = Luma(srgb);
     srgb = saturate(lerp(float3(l, l, l), srgb, GradingParams.z));
+
+    if (tm == 3) return srgb;
 
     // Realce seletivo: mais verde nas arvores/grama e mais azul no ceu, preservando brancos puros
     float greenDom = saturate((srgb.g - max(srgb.r, srgb.b)) * 4.0);
@@ -797,18 +1088,26 @@ float3 ApplyPhotoFilter(float2 uv, float3 srgb)
     return lerp(float3(gray, gray, gray), srgb, keep);
 }
 
+float3 ApplyWeatherAndEmissive(float2 uv, float3 srgb)
+{
+    // Aqui no Composite aplicamos apenas a atmosfera fria sutil de chuva (sem ler Tex1, que aqui é o Bloom).
+    float rain = WeatherParams.z;
+    if (rain <= 0.001)
+        return srgb;
+
+    float rAmt = saturate(rain);
+    float l = Luma(srgb);
+    float3 coolRain = lerp(float3(l, l, l), srgb, 0.90) * float3(0.88, 0.93, 1.0);
+    return saturate(lerp(srgb, coolRain, rAmt * 0.28));
+}
+
 float4 PSComposite(VSOut i) : SV_TARGET
 {
-    float3 col = ApplyCAS(i.uv, EffectParams.w);
-
-    // Aberracao Cromatica opcional
-    float ca = PostParams.z;
-    if (ca > 0.001)
-    {
-        float2 off = (i.uv - 0.5) * ca * 0.006;
-        col.r = Tex0.SampleLevel(Samp, i.uv + off, 0).r;
-        col.b = Tex0.SampleLevel(Samp, i.uv - off, 0).b;
-    }
+    // Sharpen linear scene samples before lens effects, leaving bloom and UI untouched.
+    float3 col;
+    [branch] if (NeuralParams.x < 0.5) col = ApplyCAS(i.uv, EffectParams.w);
+    else if (NeuralParams.x < 1.5) col = ApplyDirectionalRCAS(i.uv);
+    else col = Scene(i.uv);
 
     // DoF real baseado em profundidade (apenas fundo longe desfoca, perto fica 100% nitido)
     float3 bloom = EffectParams.y > 0.001 ? Tex1.SampleLevel(Samp, i.uv, 0).rgb : float3(0.0, 0.0, 0.0);
@@ -834,8 +1133,17 @@ float4 PSComposite(VSOut i) : SV_TARGET
         col = lerp(col, dofSum / dofWeight, saturate(coc * PostParams.x));
     }
 
+    float ca = PostParams.z;
+    if (ca > 0.001)
+    {
+        float2 off = (i.uv - 0.5) * ca * 0.006;
+        float2 shifted = float2(Scene(i.uv + off).r, Scene(i.uv - off).b);
+        col.rb = lerp(col.rb, shifted, 1.0 - saturate(coc * PostParams.x));
+    }
+
     col += bloom * EffectParams.y;
     float3 srgb = GradeColor(col);
+    srgb = ApplyWeatherAndEmissive(i.uv, srgb);
     srgb = ApplyPhotoFilter(i.uv, srgb);
     srgb = ApplyLiquidGlass(i.uv, srgb);
     return float4(srgb, 1.0);

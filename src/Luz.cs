@@ -42,8 +42,14 @@ public sealed class Farewell : MonoBehaviour
     readonly SkinRandomizer randomizer = new SkinRandomizer();
     readonly SkinThemesManager themes = new SkinThemesManager();
     readonly PhotoReplayManager photo = new PhotoReplayManager();
+    readonly EngineGraphics engineGfx = new EngineGraphics();
+    readonly FarewellExtras extras = new FarewellExtras();
+    readonly BoneAccessoriesManager accessories = new BoneAccessoriesManager();
     int lastRandomSkinPlayerId;
     int appliedVSync = -1;
+    int oldVSync;
+    int oldTargetFps;
+    bool vsyncBackedUp;
 
     bool preview;
     float next, nextIconScan, noticeUntil;
@@ -66,12 +72,6 @@ public sealed class Farewell : MonoBehaviour
         configPath = Path.Combine(Application.dataPath, "Farewell_Config.ini");
         cfg.Load(configPath);
         skins.Initialize(directory);
-        for (int i = 0; i < remoteSkins.Length; i++)
-        {
-            remoteSkins[i] = new SkinManager();
-            remoteSkins[i].Initialize(directory);
-            remoteSkinCfgs[i] = new LuzConfig();
-        }
         randomizer.Initialize(directory);
         randomizer.OnRollNotice = msg => Notify(msg);
         randomizer.ThemeFilter = cfg.RandomizerThemeFilter;
@@ -87,12 +87,13 @@ public sealed class Farewell : MonoBehaviour
         skins.HideModWeapon = cfg.SkinHideModWeapon;
         skins.UsePerCharacterSelection = cfg.SkinPerCharacter;
         skins.FilterCharacter = cfg.SkinFilter;
+        accessories.Initialize(directory, cfg.ActiveAccessories);
         photo.Initialize(directory);
         photo.OnSetTimeOfDay = h =>
         {
             cfg.TimeOfDay = h;
             if (cfg.VisualEnabled && local && cameraInGame)
-                visual.Apply(cameraInGame, gvkModAPI.AllPlayerCharacter, cfg);
+                visual.Apply(cameraInGame, GameBridge.GetAllPlayers(), cfg);
         };
         photo.OnToggleSkinCompare = () =>
         {
@@ -120,7 +121,17 @@ public sealed class Farewell : MonoBehaviour
 
         Debug.Log("[Luz] " + BuildId + " ativo " + Screen.width + "x" + Screen.height + " " + SystemInfo.graphicsDeviceVersion);
         if (cfg.Ps5Icons) icons.Scan();
-        Notify("Farewell  |  Insert Menu  |  F4 Visual");
+        FarewellLoaderBridge.TryRegisterOpenHandler(OpenMenuFromNativeButton);
+        Notify("Farewell  |  Botão MODS no Menu / ESC");
+    }
+
+    void OpenMenuFromNativeButton(int preferredTab)
+    {
+        if (photo.IsPhotoModeActive) return;
+        if (cfg.MenuLayout == 2) cfg.MenuLayout = 1;
+        if (preferredTab >= 0) menu.SelectTab(preferredTab);
+        menu.Open = true;
+        SyncMenuInputLock();
     }
 
     void Notify(string message)
@@ -158,8 +169,10 @@ public sealed class Farewell : MonoBehaviour
         dualSense.UpdateGameplay(local, cfg);
         if (cfg.VisualEnabled) visual.TickSun(cfg);
 
-        if (Input.GetKeyDown(KeyCode.Insert) && !photo.IsPhotoModeActive)
+        if (cfg.AllowInsertShortcut && Input.GetKeyDown(KeyCode.Insert) && !photo.IsPhotoModeActive)
             menu.Open = !menu.Open;
+        if (menu.Open && Input.GetKeyDown(KeyCode.Escape))
+            menu.Open = false;
 
         photo.HandleInput(local, cameraInGame, skins, menu.Open);
         SyncMenuInputLock();
@@ -201,6 +214,18 @@ public sealed class Farewell : MonoBehaviour
         {
             bool ok = visual.ReloadShader();
             Notify(ok ? "Shader HLSL recarregado" : "Erro ao compilar HLSL (mantido anterior)");
+        }
+        if (Input.GetKeyDown(KeyCode.PageDown))
+        {
+            cfg.WeatherAuto = false;
+            cfg.WeatherMode = (cfg.WeatherMode + 1) % 4;
+            string[] wNames = { "Limpo", "Chuva Fraca", "Chuva Forte", "Tempestade" };
+            Notify("Clima: " + wNames[cfg.WeatherMode] + " (Auto OFF)");
+        }
+        if (Input.GetKeyDown(KeyCode.PageUp))
+        {
+            cfg.WeatherAuto = !cfg.WeatherAuto;
+            Notify("Clima Aleatorio: " + (cfg.WeatherAuto ? "ON" : "OFF"));
         }
         if (Input.GetKeyDown(KeyCode.F10) && cfg.Ps5Icons)
         {
@@ -267,12 +292,26 @@ public sealed class Farewell : MonoBehaviour
 
     void LateUpdate()
     {
+        if (!vsyncBackedUp)
+        {
+            oldVSync = QualitySettings.vSyncCount;
+            oldTargetFps = Application.targetFrameRate;
+            vsyncBackedUp = true;
+        }
         int wantVSync = cfg.DisableVSync ? 0 : 1;
         if (wantVSync != appliedVSync)
         {
             appliedVSync = wantVSync;
-            QualitySettings.vSyncCount = wantVSync;
-            Application.targetFrameRate = cfg.DisableVSync ? -1 : 60;
+            if (cfg.DisableVSync)
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = -1;
+            }
+            else
+            {
+                QualitySettings.vSyncCount = oldVSync;
+                Application.targetFrameRate = oldTargetFps;
+            }
         }
 
         SyncDuoConfig();
@@ -285,12 +324,12 @@ public sealed class Farewell : MonoBehaviour
                 nextIconScan = Time.realtimeSinceStartup + 3.0f;
                 icons.Scan();
             }
-            var manager = gvkModAPI.GameManager;
+            var manager = GameBridge.GameManager;
             local = manager ? manager.LocalPlayer : null;
             cameraInGame = local && manager.PlayerCamera ? manager.PlayerCamera.Camera : null;
             if (local && cameraInGame)
             {
-                var players = gvkModAPI.AllPlayerCharacter;
+                var players = GameBridge.GetAllPlayers();
                 if (cfg.VisualEnabled) visual.Apply(cameraInGame, players, cfg);
                 skins.HideOriginalWeapon = cfg.SkinHideWeapon;
                 skins.HideModWeapon = cfg.SkinHideModWeapon;
@@ -329,6 +368,12 @@ public sealed class Farewell : MonoBehaviour
                 {
                     if (cfg.DuoOnline && cfg.DuoShareSkin && i < remotes.Count && remotes[i].Player && remotes[i].HasSkin)
                     {
+                        if (remoteSkins[i] == null)
+                        {
+                            remoteSkins[i] = new SkinManager();
+                            remoteSkins[i].InitializeShared(skins);
+                            remoteSkinCfgs[i] = new LuzConfig();
+                        }
                         var r = remotes[i];
                         var rCfg = remoteSkinCfgs[i];
                         rCfg.SkinEnabled = true;
@@ -340,7 +385,7 @@ public sealed class Farewell : MonoBehaviour
                         remoteSkins[i].CrossfadeDuration = cfg.RandomizerFadeSec;
                         remoteSkins[i].Apply(r.Player, rCfg);
                     }
-                    else if (remoteSkins[i].IsApplied || remoteSkins[i].IsCrossfading)
+                    else if (remoteSkins[i] != null && (remoteSkins[i].IsApplied || remoteSkins[i].IsCrossfading))
                     {
                         remoteSkins[i].Restore();
                     }
@@ -362,8 +407,12 @@ public sealed class Farewell : MonoBehaviour
         themes.AuraTransformIntensity = cfg.AuraTransformIntensity;
         themes.Tick(cfg.SkinEnabled ? skins.AppliedSkin : "", local, false, false);
         skins.Tick();
-        for (int i = 0; i < remoteSkins.Length; i++) remoteSkins[i].Tick();
+        for (int i = 0; i < remoteSkins.Length; i++)
+            if (remoteSkins[i] != null) remoteSkins[i].Tick();
         randomizer.TickChaosManagers();
+        accessories.Tick(local, skins);
+        engineGfx.Tick(cfg, cameraInGame, photo.IsPhotoModeActive);
+        extras.Tick(cfg, local, cameraInGame, photo.IsPhotoModeActive, menu.Open);
         photo.LateTick(local, cameraInGame, skins);
         SyncMenuInputLock();
         visual.SetPhotoFilter(photo.IsPhotoModeActive ? photo.ActivePhotoFilter : 0, photo.ActiveAuraColor);
@@ -443,7 +492,10 @@ public sealed class Farewell : MonoBehaviour
                 randomizer,
                 skinSync,
                 themes,
-                duo);
+                duo,
+                engineGfx,
+                extras,
+                accessories);
         }
         if (Event.current.type == EventType.Repaint) menu.SyncMirror(visual.HasActiveGlass);
         visual.SetMenuGlass(menu.Open, menu.WinRect, cfg.GlassStyle, cfg.GlassRefraction);
@@ -456,18 +508,22 @@ public sealed class Farewell : MonoBehaviour
         if (!photo.IsPhotoModeActive || !photo.HideHudInPhotoMode)
         {
             if (preview) duo.DrawPreview();
-            else if (local && cameraInGame && Time.timeScale > 0)
+            else if (local && cameraInGame)
             {
-                duo.Draw(cameraInGame);
-                duo.DrawRandomizerBanner(
-                    randomizer.IsActive,
-                    randomizer.ModeLabel,
-                    randomizer.LastRolledName,
-                    cfg.RandomizerShowTimer ? randomizer.TimeRemaining : -1f,
-                    randomizer.IntervalTotal,
-                    randomizer.BannerAlpha);
-                themes.DrawFestivalOverlay(cameraInGame, local, null);
-                ping.Draw(cameraInGame, false);
+                extras.DrawOverlay(cfg, cameraInGame);
+                if (Time.timeScale > 0 || extras.IsSoloPauseActive)
+                {
+                    duo.Draw(cameraInGame);
+                    duo.DrawRandomizerBanner(
+                        randomizer.IsActive,
+                        randomizer.ModeLabel,
+                        randomizer.LastRolledName,
+                        cfg.RandomizerShowTimer ? randomizer.TimeRemaining : -1f,
+                        randomizer.IntervalTotal,
+                        randomizer.BannerAlpha);
+                    themes.DrawFestivalOverlay(cameraInGame, local, null);
+                    ping.Draw(cameraInGame, false);
+                }
             }
         }
     }
@@ -486,9 +542,19 @@ public sealed class Farewell : MonoBehaviour
 
     void OnDisable()
     {
+        if (vsyncBackedUp)
+        {
+            QualitySettings.vSyncCount = oldVSync;
+            Application.targetFrameRate = oldTargetFps;
+            appliedVSync = -1;
+            vsyncBackedUp = false;
+        }
         overlayInput.Release();
         menu.ReleaseMirror();
         menu.ReleaseLogos();
+        engineGfx.RestoreOriginalGraphics(null, cameraInGame);
+        extras.Dispose();
+        accessories.Dispose();
         visual.Restore();
         photo.Dispose();
         randomizer.Dispose();

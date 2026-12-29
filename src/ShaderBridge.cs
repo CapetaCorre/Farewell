@@ -24,9 +24,12 @@ internal struct ShaderParams
     public Vector4 Reserved1;
     public Vector4 GlassRect;       // x, y, width, height (pixels, top-left origin)
     public Vector4 GlassParams;     // enabled (0/1), cornerRadiusPx, whiteTint, refractionStrength
+    public Vector4 WeatherParams;   // emissiveBoost, volumetricFogDensity, rainIntensity, wetness
+    public Vector4 NeuralParams;
+    public Vector4 PrevVP0, PrevVP1, PrevVP2, PrevVP3;
 }
 
-internal sealed class ShaderBridge : IDisposable
+internal sealed partial class ShaderBridge : IDisposable
 {
     static Guid IID_ID3D11Texture2D = new Guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
     static Guid IID_ID3D11ShaderResourceView = new Guid("b0e06fe0-8192-4e1a-b1ca-36d7414710b2");
@@ -55,6 +58,11 @@ internal sealed class ShaderBridge : IDisposable
     IntPtr device, ctx;
     IntPtr vs, psWorld, psPrefilter, psBlurH, psBlurV, psComposite;
     IntPtr cbuffer, samplerLinear, blendOpaque, depthDisabled, rasterCullNone;
+    IntPtr[] cnn;
+    Matrix4x4 pendingVP, prevViewProj;
+    float previousFar;
+    int lastMode = -1;
+    static readonly string[] modeNames = { "CAS", "Direcional", "Temporal 3D", "Temporal 3D + x2" };
     IntPtr texWorld, srvWorld, rtvWorld;
     IntPtr texBloomA, srvBloomA, rtvBloomA;
     IntPtr texBloomB, srvBloomB, rtvBloomB;
@@ -62,9 +70,10 @@ internal sealed class ShaderBridge : IDisposable
     IntPtr cachedDstTex, cachedDstRtv;
     IntPtr cachedDnTex, cachedDnSrv;
     IntPtr lastSrcPtr, lastDstPtr, lastDnPtr;
+    bool temporalUnavailable;
     int lastW, lastH;
     IntPtr cbufHost;
-    readonly float[] paramFloats = new float[72];
+    readonly float[] paramFloats = new float[96];
 
     // Delegates e arrays cacheados (zero alocacao por frame)
     SetPtrArray_Fn fnPSSetSRVs, fnPSSetSamplers, fnPSSetCBs;
@@ -82,10 +91,11 @@ internal sealed class ShaderBridge : IDisposable
     UpdateSub_Fn fnUpdateSub;
 
     readonly IntPtr[] tmp1 = new IntPtr[1];
+    readonly IntPtr[] compositeSrvs = new IntPtr[3];
     readonly IntPtr[] tmp2 = new IntPtr[2];
-    readonly IntPtr[] nullSrvs = new IntPtr[2];
+    readonly IntPtr[] nullSrvs = new IntPtr[3];
     readonly IntPtr[] oldRtvs = new IntPtr[1];
-    readonly IntPtr[] oldSrvs = new IntPtr[2];
+    readonly IntPtr[] oldSrvs = new IntPtr[3];
     readonly IntPtr[] oldSamps = new IntPtr[1];
     readonly IntPtr[] oldCbs = new IntPtr[1];
     readonly float[] oldBlendFactor = new float[4];
@@ -96,6 +106,7 @@ internal sealed class ShaderBridge : IDisposable
 
     public IntPtr CallbackPtr { get { return callbackPtr; } }
     public bool IsReady { get { return initialized && !failed && !disposed; } }
+    public volatile int TextureGeneration;
     public volatile bool LastReloadOk = true;
 
     public ShaderBridge(string hlslPath)
@@ -103,10 +114,10 @@ internal sealed class ShaderBridge : IDisposable
         this.hlslPath = hlslPath;
         renderCallback = OnRenderEvent;
         callbackPtr = Marshal.GetFunctionPointerForDelegate(renderCallback);
-        cbufHost = Marshal.AllocHGlobal(288);
+        cbufHost = Marshal.AllocHGlobal(384);
     }
 
-    public void PrepareFrame(RenderTexture src, RenderTexture dst, RenderTexture depthNormals, ref ShaderParams p)
+    public void PrepareFrame(RenderTexture src, RenderTexture dst, RenderTexture depthNormals, ref ShaderParams p, Matrix4x4 viewProj)
     {
         if (disposed || !src || !dst || !depthNormals) return;
         IntPtr sp = src.GetNativeTexturePtr();
@@ -116,6 +127,7 @@ internal sealed class ShaderBridge : IDisposable
 
         lock (paramLock)
         {
+            pendingVP = viewProj;
             pendingParams = p;
             srcPtr = sp;
             dstPtr = dp;
@@ -139,6 +151,7 @@ internal sealed class ShaderBridge : IDisposable
 
         IntPtr sp, dp, dnp;
         int w, h;
+        Matrix4x4 currentVP;
         ShaderParams p;
         lock (paramLock)
         {
@@ -147,6 +160,7 @@ internal sealed class ShaderBridge : IDisposable
             dnp = depthNormalsPtr;
             w = width;
             h = height;
+            currentVP = pendingVP;
             p = pendingParams;
         }
 
@@ -186,7 +200,32 @@ internal sealed class ShaderBridge : IDisposable
             if (cachedSrcSrv == IntPtr.Zero || cachedDstRtv == IntPtr.Zero || cachedDnSrv == IntPtr.Zero)
                 return;
 
+            if (!HasCNN && p.NeuralParams.x >= 2f) p.NeuralParams.x = 0;
+            if (p.NeuralParams.x < 2f)
+            {
+                temporalUnavailable = false;
+                if (views[0] != IntPtr.Zero) ReleaseTemporal();
+            }
+            else if (!temporalUnavailable && views[0] == IntPtr.Zero && !CreateTemporal(w, h))
+            {
+                ReleaseTemporal();
+                temporalUnavailable = true;
+                Debug.LogError("[Luz] Temporal UAV allocation failed. Neural pass disabled.");
+            }
+            if (temporalUnavailable) p.NeuralParams.x = 0;
+            p.NeuralParams.w = lastMode == (int)p.NeuralParams.x ? previousFar : 0f;
+            p.PrevVP0 = prevViewProj.GetRow(0); p.PrevVP1 = prevViewProj.GetRow(1);
+            p.PrevVP2 = prevViewProj.GetRow(2); p.PrevVP3 = prevViewProj.GetRow(3);
             ExecutePasses(ref p, w, h);
+            prevViewProj = currentVP;
+            previousFar = p.NeuralParams.x >= 2f ? p.CameraParams.y : 0f;
+            int mode = Mathf.Clamp((int)p.NeuralParams.x, 0, 3);
+            if (lastMode != mode)
+            {
+                lastMode = mode;
+                Debug.Log("[Luz] Reconstrucao " + mode + " - " + modeNames[mode]
+                    + " strength=" + p.NeuralParams.y + " history=" + p.NeuralParams.z);
+            }
         }
         catch (Exception ex)
         {
@@ -218,15 +257,16 @@ internal sealed class ShaderBridge : IDisposable
             Debug.LogError("[Luz] GetImmediateContext retornou nulo.");
             return false;
         }
+        CacheCompute();
         CacheContextDelegates();
 
-        if (!CompileAllShaders(out vs, out psWorld, out psPrefilter, out psBlurH, out psBlurV, out psComposite))
+        if (!CompileAllShaders(out vs, out psWorld, out cnn, out psPrefilter, out psBlurH, out psBlurV, out psComposite))
             return false;
 
-        // Constant buffer 288 bytes (18 x float4)
+        // Constant buffer 384 bytes (24 x float4)
         var bd = new D3D11_BUFFER_DESC
         {
-            ByteWidth = 288,
+            ByteWidth = 384,
             Usage = D3D11_USAGE_DEFAULT,
             BindFlags = D3D11_BIND_CONSTANT_BUFFER
         };
@@ -278,9 +318,10 @@ internal sealed class ShaderBridge : IDisposable
         return true;
     }
 
-    bool CompileAllShaders(out IntPtr oVs, out IntPtr oWorld, out IntPtr oPre, out IntPtr oBH, out IntPtr oBV, out IntPtr oComp)
+    bool CompileAllShaders(out IntPtr oVs, out IntPtr oWorld, out IntPtr[] kernels, out IntPtr oPre, out IntPtr oBH, out IntPtr oBV, out IntPtr oComp)
     {
         oVs = oWorld = oPre = oBH = oBV = oComp = IntPtr.Zero;
+        kernels = new IntPtr[8];
         if (!File.Exists(hlslPath))
         {
             Debug.LogError("[Luz] HLSL nao encontrado: " + hlslPath);
@@ -288,22 +329,43 @@ internal sealed class ShaderBridge : IDisposable
         }
 
         byte[] src = File.ReadAllBytes(hlslPath);
-        if (!CompileVS(src, "VSMain", out oVs)) return false;
-        if (!CompilePS(src, "PSWorldLighting", out oWorld)) { Release(oVs); oVs = IntPtr.Zero; return false; }
-        if (!CompilePS(src, "PSBloomPrefilter", out oPre)) { Release(oVs); Release(oWorld); oVs = oWorld = IntPtr.Zero; return false; }
-        if (!CompilePS(src, "PSBloomBlurH", out oBH)) { Release(oVs); Release(oWorld); Release(oPre); oVs = oWorld = oPre = IntPtr.Zero; return false; }
-        if (!CompilePS(src, "PSBloomBlurV", out oBV)) { Release(oVs); Release(oWorld); Release(oPre); Release(oBH); oVs = oWorld = oPre = oBH = IntPtr.Zero; return false; }
-        if (!CompilePS(src, "PSComposite", out oComp)) { Release(oVs); Release(oWorld); Release(oPre); Release(oBH); Release(oBV); oVs = oWorld = oPre = oBH = oBV = IntPtr.Zero; return false; }
-        return true;
+        if (CompileVS(src, "VSMain", out oVs)
+            && CompilePS(src, "PSWorldLighting", out oWorld)
+            && CompilePS(src, "PSBloomPrefilter", out oPre)
+            && CompilePS(src, "PSBloomBlurH", out oBH)
+            && CompilePS(src, "PSBloomBlurV", out oBV)
+            && CompilePS(src, "PSComposite", out oComp)
+            && CompileCNN(src, kernels)) return true;
+
+        ReleaseCNN(kernels);
+
+        Release(oVs); Release(oWorld);
+        Release(oPre); Release(oBH); Release(oBV); Release(oComp);
+        oVs = oWorld = oPre = oBH = oBV = oComp = IntPtr.Zero;
+        return false;
+    }
+
+    static void ReleaseCNN(IntPtr[] kernels)
+    {
+        if (kernels == null) return;
+        for (int j = 0; j < kernels.Length; j++)
+        {
+            Release(kernels[j]);
+            kernels[j] = IntPtr.Zero;
+        }
     }
 
     void CompileAndSwapShaders()
     {
+        IntPtr[] nextCNN;
         IntPtr nVs, nWorld, nPre, nBH, nBV, nComp;
-        if (CompileAllShaders(out nVs, out nWorld, out nPre, out nBH, out nBV, out nComp))
+        if (CompileAllShaders(out nVs, out nWorld, out nextCNN, out nPre, out nBH, out nBV, out nComp))
         {
-            Release(vs); Release(psWorld); Release(psPrefilter); Release(psBlurH); Release(psBlurV); Release(psComposite);
-            vs = nVs; psWorld = nWorld; psPrefilter = nPre; psBlurH = nBH; psBlurV = nBV; psComposite = nComp;
+            Release(vs); Release(psWorld); ReleaseCNN(cnn); Release(psPrefilter); Release(psBlurH); Release(psBlurV); Release(psComposite);
+            vs = nVs; psWorld = nWorld; cnn = nextCNN; psPrefilter = nPre; psBlurH = nBH; psBlurV = nBV; psComposite = nComp;
+            ReleaseTemporal();
+            temporalUnavailable = false;
+            TextureGeneration++;
             LastReloadOk = true;
             Debug.Log("[Luz] Shader HLSL recarregado com sucesso (F9)!");
         }
@@ -552,7 +614,11 @@ internal sealed class ShaderBridge : IDisposable
         WriteVec(ref p.CamUp, ref o); WriteVec(ref p.CamForward, ref o);
         WriteVec(ref p.PostParams, ref o); WriteVec(ref p.Reserved1, ref o);
         WriteVec(ref p.GlassRect, ref o); WriteVec(ref p.GlassParams, ref o);
-        Marshal.Copy(paramFloats, 0, cbufHost, 72);
+        WriteVec(ref p.WeatherParams, ref o);
+        WriteVec(ref p.NeuralParams, ref o);
+        WriteVec(ref p.PrevVP0, ref o); WriteVec(ref p.PrevVP1, ref o);
+        WriteVec(ref p.PrevVP2, ref o); WriteVec(ref p.PrevVP3, ref o);
+        Marshal.Copy(paramFloats, 0, cbufHost, 96);
     }
 
     void WriteVec(ref Vector4 v, ref int o)
@@ -579,7 +645,7 @@ internal sealed class ShaderBridge : IDisposable
 
         fnVSGetShader(ctx, out oldVs, IntPtr.Zero, IntPtr.Zero);
         fnPSGetShader(ctx, out oldPs, IntPtr.Zero, IntPtr.Zero);
-        fnPSGetSRVs(ctx, 0, 2, oldSrvs);
+        fnPSGetSRVs(ctx, 0, 3, oldSrvs);
         fnPSGetSamplers(ctx, 0, 1, oldSamps);
         fnPSGetCBs(ctx, 0, 1, oldCbs);
         fnIAGetIL(ctx, out oldIl);
@@ -605,34 +671,37 @@ internal sealed class ShaderBridge : IDisposable
             vpFull[0] = new D3D11_VIEWPORT { Width = w, Height = h, MinDepth = 0, MaxDepth = 1 };
             vpQuarter[0] = new D3D11_VIEWPORT { Width = qw, Height = qh, MinDepth = 0, MaxDepth = 1 };
 
+            ProcessTexture(ref p);
             // PASS 1: World Lighting -> rtWorldFull
-            fnPSSetSRVs(ctx, 0, 2, nullSrvs);
+            fnPSSetSRVs(ctx, 0, 3, nullSrvs);
             tmp1[0] = rtvWorld; fnOMSetRT(ctx, 1, tmp1, IntPtr.Zero);
             fnRSSetVP(ctx, 1, vpFull);
             fnPSSetShader(ctx, psWorld, IntPtr.Zero, 0);
             tmp2[0] = cachedSrcSrv; tmp2[1] = cachedDnSrv; fnPSSetSRVs(ctx, 0, 2, tmp2);
             fnDraw(ctx, 3, 0);
 
+            IntPtr scene = p.NeuralParams.x >= 2f ? ComputeTemporal(p.NeuralParams.x >= 3f, w, h) : srvWorld;
+
             bool doBloom = p.EffectParams.y > 0.001f;
             if (doBloom)
             {
                 // PASS 2: Bloom Prefilter -> rtBloomA (quarter-res)
-                fnPSSetSRVs(ctx, 0, 2, nullSrvs);
+                fnPSSetSRVs(ctx, 0, 3, nullSrvs);
                 tmp1[0] = rtvBloomA; fnOMSetRT(ctx, 1, tmp1, IntPtr.Zero);
                 fnRSSetVP(ctx, 1, vpQuarter);
                 fnPSSetShader(ctx, psPrefilter, IntPtr.Zero, 0);
-                tmp2[0] = srvWorld; tmp2[1] = IntPtr.Zero; fnPSSetSRVs(ctx, 0, 2, tmp2);
+                tmp2[0] = scene; tmp2[1] = IntPtr.Zero; fnPSSetSRVs(ctx, 0, 2, tmp2);
                 fnDraw(ctx, 3, 0);
 
                 // PASS 3A: Bloom Blur H -> rtBloomB
-                fnPSSetSRVs(ctx, 0, 2, nullSrvs);
+                fnPSSetSRVs(ctx, 0, 3, nullSrvs);
                 tmp1[0] = rtvBloomB; fnOMSetRT(ctx, 1, tmp1, IntPtr.Zero);
                 fnPSSetShader(ctx, psBlurH, IntPtr.Zero, 0);
                 tmp2[0] = srvBloomA; tmp2[1] = IntPtr.Zero; fnPSSetSRVs(ctx, 0, 2, tmp2);
                 fnDraw(ctx, 3, 0);
 
                 // PASS 3B: Bloom Blur V -> rtBloomA
-                fnPSSetSRVs(ctx, 0, 2, nullSrvs);
+                fnPSSetSRVs(ctx, 0, 3, nullSrvs);
                 tmp1[0] = rtvBloomA; fnOMSetRT(ctx, 1, tmp1, IntPtr.Zero);
                 fnPSSetShader(ctx, psBlurV, IntPtr.Zero, 0);
                 tmp2[0] = srvBloomB; tmp2[1] = IntPtr.Zero; fnPSSetSRVs(ctx, 0, 2, tmp2);
@@ -640,22 +709,25 @@ internal sealed class ShaderBridge : IDisposable
             }
 
             // PASS 4: Composite -> cachedDstRtv (full-res)
-            fnPSSetSRVs(ctx, 0, 2, nullSrvs);
+            fnPSSetSRVs(ctx, 0, 3, nullSrvs);
             tmp1[0] = cachedDstRtv; fnOMSetRT(ctx, 1, tmp1, IntPtr.Zero);
             fnRSSetVP(ctx, 1, vpFull);
             fnPSSetShader(ctx, psComposite, IntPtr.Zero, 0);
-            tmp2[0] = srvWorld; tmp2[1] = doBloom ? srvBloomA : IntPtr.Zero; fnPSSetSRVs(ctx, 0, 2, tmp2);
+            compositeSrvs[0] = scene;
+            compositeSrvs[1] = doBloom ? srvBloomA : IntPtr.Zero;
+            compositeSrvs[2] = cachedDnSrv;
+            fnPSSetSRVs(ctx, 0, 3, compositeSrvs);
             fnDraw(ctx, 3, 0);
 
-            fnPSSetSRVs(ctx, 0, 2, nullSrvs);
         }
         finally
         {
+            fnPSSetSRVs(ctx, 0, 3, nullSrvs);
             fnOMSetRT(ctx, 1, oldRtvs, oldDsv);
             if (numVp > 0) fnRSSetVP(ctx, numVp, oldVps);
             fnVSSetShader(ctx, oldVs, IntPtr.Zero, 0);
             fnPSSetShader(ctx, oldPs, IntPtr.Zero, 0);
-            fnPSSetSRVs(ctx, 0, 2, oldSrvs);
+            fnPSSetSRVs(ctx, 0, 3, oldSrvs);
             fnPSSetSamplers(ctx, 0, 1, oldSamps);
             fnPSSetCBs(ctx, 0, 1, oldCbs);
             fnIASetIL(ctx, oldIl);
@@ -666,7 +738,7 @@ internal sealed class ShaderBridge : IDisposable
 
             Release(oldRtvs[0]); Release(oldDsv);
             Release(oldVs); Release(oldPs);
-            Release(oldSrvs[0]); Release(oldSrvs[1]);
+            Release(oldSrvs[0]); Release(oldSrvs[1]); Release(oldSrvs[2]);
             Release(oldSamps[0]); Release(oldCbs[0]);
             Release(oldIl); Release(oldBs); Release(oldDs); Release(oldRs);
         }
@@ -674,6 +746,8 @@ internal sealed class ShaderBridge : IDisposable
 
     void ReleaseInternalRTs()
     {
+        temporalUnavailable = false;
+        ReleaseTemporal();
         Release(rtvWorld); Release(srvWorld); Release(texWorld);
         Release(rtvBloomA); Release(srvBloomA); Release(texBloomA);
         Release(rtvBloomB); Release(srvBloomB); Release(texBloomB);
@@ -685,6 +759,7 @@ internal sealed class ShaderBridge : IDisposable
     public void Dispose()
     {
         if (disposed) return;
+        CancelTexture();
         disposed = true;
         initialized = false;
 
@@ -692,7 +767,7 @@ internal sealed class ShaderBridge : IDisposable
         Release(cachedSrcSrv); Release(cachedSrcTex);
         Release(cachedDstRtv); Release(cachedDstTex);
         Release(cachedDnSrv); Release(cachedDnTex);
-        Release(vs); Release(psWorld); Release(psPrefilter); Release(psBlurH); Release(psBlurV); Release(psComposite);
+        Release(vs); Release(psWorld); ReleaseCNN(cnn); Release(psPrefilter); Release(psBlurH); Release(psBlurV); Release(psComposite);
         Release(cbuffer); Release(samplerLinear); Release(blendOpaque); Release(depthDisabled); Release(rasterCullNone);
         Release(ctx); Release(device);
 

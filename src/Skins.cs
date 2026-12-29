@@ -372,8 +372,11 @@ internal sealed partial class SkinManager
         return null;
     }
 
+    bool sharesCatalog;
+
     public void Initialize(string baseDirectory)
     {
+        sharesCatalog = false;
         SkinsDir = Path.Combine(baseDirectory, "Skins");
         try
         {
@@ -385,6 +388,29 @@ internal sealed partial class SkinManager
             Debug.LogWarning("[Luz/Skins] Falha ao criar pasta Skins: " + ex.Message);
         }
         RefreshList();
+    }
+
+    public void InitializeShared(SkinManager master)
+    {
+        if (master == null) return;
+        sharesCatalog = true;
+        SkinsDir = master.SkinsDir;
+        AvailableSkins.Clear();
+        Catalog.Clear();
+        catalogById.Clear();
+        for (int i = 0; i < master.AvailableSkins.Count; i++)
+            AvailableSkins.Add(master.AvailableSkins[i]);
+        for (int i = 0; i < master.Catalog.Count; i++)
+        {
+            SkinCatalogEntry e = master.Catalog[i];
+            if (e == null) continue;
+            Catalog.Add(e);
+            if (!string.IsNullOrEmpty(e.Id))
+                catalogById[e.Id] = e;
+        }
+        catalogRevision = master.catalogRevision;
+        cachedFilterRevision = -1;
+        cachedCompatRevision = -1;
     }
 
     public void RefreshList()
@@ -1211,7 +1237,7 @@ internal sealed partial class SkinManager
     {
         if (s_playableScanned && s_playableCache.Count >= 4) return;
 
-        var db = gvkModAPI.GameplayDatabase;
+        var db = GameBridge.GameplayDatabase;
         if (db == null || db.PlayableTeams == null) return;
 
         s_playableScanned = true;
@@ -2359,7 +2385,8 @@ internal sealed partial class SkinManager
     public void Dispose()
     {
         Restore(silent: true);
-        ClearThumbnails();
+        if (!sharesCatalog)
+            ClearThumbnails();
     }
 
     // ---- Identificacao de Corpo vs Armas/Acessorios e Resolucao de Ossos ----

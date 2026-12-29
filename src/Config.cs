@@ -45,6 +45,19 @@ internal sealed class LuzConfig
     public float SssStrength = 0.35f;
     public bool EnableTriplanar = true;
     public float TriplanarStrength = 0.40f;
+    public bool EnableEmissive = true;
+    public float EmissiveBoost = 0.65f;
+    public bool EnableVolumetricFog = true;
+    public float VolumetricFogDensity = 0.35f;
+    public bool EnableWetReflection = true;
+    public float Wetness = 0.0f;
+
+    // Clima & Chuva Aleatoria (0=Limpo, 1=Chuva Fraca, 2=Chuva Forte, 3=Tempestade)
+    public bool WeatherAuto = true;
+    public int WeatherMode = 0;
+    public float RainMinMinutes = 3.0f;
+    public float RainMaxMinutes = 8.0f;
+    public bool RainParticles = true;
 
     // 4. Pos-Processamento
     public int TonemapMode = 3; // 0=Natural, 1=ACES, 2=Uncharted2, 3=Neutral
@@ -60,6 +73,12 @@ internal sealed class LuzConfig
     public bool EnableChromaticAb = false;
     public float ChromaticAb = 0.0f;
     public bool EnableSharpen = true;
+    public int TextureUpscaleMode = 0;
+    public int TextureVramBudgetMB = 256;
+    public bool DumpSceneTextures;
+    public int NeuralRenderMode = 2;
+    public float NeuralStrength = 0.75f;
+    public float NeuralAntiAlias = 0.85f;
     public float Sharpen = 0.45f;
     public int GlassStyle = 1; // 0=Classico, 1=Forte
     public float GlassRefraction = 1.0f;
@@ -119,6 +138,36 @@ internal sealed class LuzConfig
     public float DodgeTrailDuration = 0.34f;
     public int DodgeTrailGhosts = 3;
 
+    // 7. Gameplay, Acessórios & Sandbox Solo (Zero GVK)
+    public bool AllowInsertShortcut = false;
+    public bool AutoRealPauseSolo = true;
+    public bool ShowGrimmHpNumbers = false;
+    public bool ShowFloatingDamage = true;
+    public string ActiveAccessories = "";
+    public float SoloGameSpeed = 1.0f;
+    public bool SoloGodMode = false;
+    public bool SoloInfiniteSpecial = false;
+    public bool SoloLowGravity = false;
+    public bool SoloAirJump = false;
+
+    // 8. Gráficos Extras da Engine (estilo ModGraphicsSettings / /gfx)
+    public bool EngineCustomEnabled = false;
+    public int EnginePreset = 0; // 0=Original, 1=Ultra+, 2=FPS Boost, 3=Max FPS
+    public float EngineFov = 50f;
+    public float EngineFarClip = 500f;
+    public float EngineLodBias = 1.0f;
+    public int EngineMaxLod = 0;
+    public int EngineTextureLimit = 0; // 0=1/1, 1=1/2, 2=1/4
+    public int EngineAnisoMode = 2; // 0=Off, 1=PerTexture, 2=ForceEnable
+    public int EngineMsaa = 0; // 0, 2, 4, 8
+    public int EnginePixelLights = 4;
+    public int EngineBlendWeights = 4; // 1, 2, 4
+    public bool EngineSoftVegetation = true;
+    public float EngineTreeDistance = 2000f;
+    public float EngineDetailDistance = 80f;
+    public float EngineGrassWind = 1.0f;
+    public bool EngineCameraShake = true;
+
     public void ResetDefaults()
     {
         var def = new LuzConfig();
@@ -135,6 +184,12 @@ internal sealed class LuzConfig
         TonemapMode = def.TonemapMode; Exposure = def.Exposure; Contrast = def.Contrast; Saturation = def.Saturation;
         EnableBloom = def.EnableBloom; BloomIntensity = def.BloomIntensity; BloomThreshold = def.BloomThreshold;
         EnableDof = def.EnableDof; DofIntensity = def.DofIntensity; DofFocusDist = def.DofFocusDist;
+        TextureUpscaleMode = def.TextureUpscaleMode;
+        TextureVramBudgetMB = def.TextureVramBudgetMB;
+        DumpSceneTextures = false;
+        NeuralRenderMode = def.NeuralRenderMode;
+        NeuralStrength = def.NeuralStrength;
+        NeuralAntiAlias = def.NeuralAntiAlias;
         EnableChromaticAb = def.EnableChromaticAb; ChromaticAb = def.ChromaticAb; EnableSharpen = def.EnableSharpen; Sharpen = def.Sharpen;
         GlassStyle = def.GlassStyle; GlassRefraction = def.GlassRefraction;
         MenuLayout = def.MenuLayout; MenuFont = def.MenuFont; MenuFontSize = def.MenuFontSize; MenuAccent = def.MenuAccent;
@@ -154,6 +209,15 @@ internal sealed class LuzConfig
         AuraTransformEnabled = def.AuraTransformEnabled; AuraTransformIntensity = def.AuraTransformIntensity;
         PhotoModeKey = def.PhotoModeKey; DodgeTrailEnabled = def.DodgeTrailEnabled;
         DodgeTrailIntensity = def.DodgeTrailIntensity; DodgeTrailDuration = def.DodgeTrailDuration; DodgeTrailGhosts = def.DodgeTrailGhosts;
+        AutoRealPauseSolo = def.AutoRealPauseSolo; ShowGrimmHpNumbers = def.ShowGrimmHpNumbers; ShowFloatingDamage = def.ShowFloatingDamage;
+        ActiveAccessories = def.ActiveAccessories;
+        SoloGameSpeed = 1.0f; SoloGodMode = false; SoloInfiniteSpecial = false; SoloLowGravity = false; SoloAirJump = false;
+        EngineCustomEnabled = def.EngineCustomEnabled; EnginePreset = def.EnginePreset;
+        EngineFov = def.EngineFov; EngineFarClip = def.EngineFarClip; EngineLodBias = def.EngineLodBias; EngineMaxLod = def.EngineMaxLod;
+        EngineTextureLimit = def.EngineTextureLimit; EngineAnisoMode = def.EngineAnisoMode; EngineMsaa = def.EngineMsaa;
+        EnginePixelLights = def.EnginePixelLights; EngineBlendWeights = def.EngineBlendWeights; EngineSoftVegetation = def.EngineSoftVegetation;
+        EngineTreeDistance = def.EngineTreeDistance; EngineDetailDistance = def.EngineDetailDistance; EngineGrassWind = def.EngineGrassWind;
+        EngineCameraShake = def.EngineCameraShake;
     }
 
     public void Save(string path)
@@ -210,6 +274,11 @@ internal sealed class LuzConfig
                 "EnableChromaticAb=" + EnableChromaticAb,
                 "ChromaticAb=" + ChromaticAb.ToString("F3", inv),
                 "EnableSharpen=" + EnableSharpen,
+                "TextureUpscaleMode=" + TextureUpscaleMode.ToString(inv),
+                "TextureVramBudgetMB=" + TextureVramBudgetMB.ToString(inv),
+                "NeuralRenderMode=" + NeuralRenderMode.ToString(inv),
+                "NeuralStrength=" + NeuralStrength.ToString(inv),
+                "NeuralAntiAlias=" + NeuralAntiAlias.ToString(inv),
                 "Sharpen=" + Sharpen.ToString("F3", inv),
                 "GlassStyle=" + GlassStyle,
                 "GlassRefraction=" + GlassRefraction.ToString("F2", inv),
@@ -263,7 +332,28 @@ internal sealed class LuzConfig
                 "DodgeTrailEnabled=" + DodgeTrailEnabled,
                 "DodgeTrailIntensity=" + DodgeTrailIntensity.ToString("F2", inv),
                 "DodgeTrailDuration=" + DodgeTrailDuration.ToString("F2", inv),
-                "DodgeTrailGhosts=" + DodgeTrailGhosts
+                "DodgeTrailGhosts=" + DodgeTrailGhosts,
+                "AllowInsertShortcut=" + AllowInsertShortcut,
+                "AutoRealPauseSolo=" + AutoRealPauseSolo,
+                "ShowGrimmHpNumbers=" + ShowGrimmHpNumbers,
+                "ShowFloatingDamage=" + ShowFloatingDamage,
+                "ActiveAccessories=" + (ActiveAccessories ?? ""),
+                "EngineCustomEnabled=" + EngineCustomEnabled,
+                "EnginePreset=" + EnginePreset,
+                "EngineFov=" + EngineFov.ToString("F1", inv),
+                "EngineFarClip=" + EngineFarClip.ToString("F1", inv),
+                "EngineLodBias=" + EngineLodBias.ToString("F2", inv),
+                "EngineMaxLod=" + EngineMaxLod,
+                "EngineTextureLimit=" + EngineTextureLimit,
+                "EngineAnisoMode=" + EngineAnisoMode,
+                "EngineMsaa=" + EngineMsaa,
+                "EnginePixelLights=" + EnginePixelLights,
+                "EngineBlendWeights=" + EngineBlendWeights,
+                "EngineSoftVegetation=" + EngineSoftVegetation,
+                "EngineTreeDistance=" + EngineTreeDistance.ToString("F1", inv),
+                "EngineDetailDistance=" + EngineDetailDistance.ToString("F1", inv),
+                "EngineGrassWind=" + EngineGrassWind.ToString("F2", inv),
+                "EngineCameraShake=" + EngineCameraShake
             };
             File.WriteAllLines(path, lines);
         }
@@ -332,6 +422,11 @@ internal sealed class LuzConfig
                     case "EnableChromaticAb": if (bool.TryParse(v, out b)) EnableChromaticAb = b; break;
                     case "ChromaticAb": if (float.TryParse(v, NumberStyles.Float, inv, out f)) ChromaticAb = f; break;
                     case "EnableSharpen": if (bool.TryParse(v, out b)) EnableSharpen = b; break;
+                    case "TextureUpscaleMode": if (int.TryParse(v,out i)) TextureUpscaleMode = Mathf.Clamp(i,0,3); break;
+                    case "TextureVramBudgetMB": if (int.TryParse(v,out i)) TextureVramBudgetMB = Mathf.Clamp(i,32,512); break;
+                    case "NeuralRenderMode": if (int.TryParse(v, out i)) NeuralRenderMode = Mathf.Clamp(i, 0, 3); break;
+                    case "NeuralStrength": if (float.TryParse(v, NumberStyles.Float, inv, out f) && !float.IsNaN(f)) NeuralStrength = Mathf.Clamp(f, 0, 1.5f); break;
+                    case "NeuralAntiAlias": if (float.TryParse(v, NumberStyles.Float, inv, out f) && !float.IsNaN(f)) NeuralAntiAlias = Mathf.Clamp(f, 0, 1f); break;
                     case "Sharpen": if (float.TryParse(v, NumberStyles.Float, inv, out f)) Sharpen = f; break;
                     case "GlassStyle": if (int.TryParse(v, out i)) GlassStyle = Mathf.Clamp(i, 0, 1); break;
                     case "GlassRefraction": if (float.TryParse(v, NumberStyles.Float, inv, out f)) GlassRefraction = Mathf.Clamp(f, 0.2f, 2.0f); break;
@@ -386,6 +481,27 @@ internal sealed class LuzConfig
                     case "DodgeTrailIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DodgeTrailIntensity = Mathf.Clamp(f, 0.1f, 1.0f); break;
                     case "DodgeTrailDuration": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DodgeTrailDuration = Mathf.Clamp(f, 0.15f, 0.80f); break;
                     case "DodgeTrailGhosts": if (int.TryParse(v, out i)) DodgeTrailGhosts = i <= 2 ? 2 : 3; break;
+                    case "AllowInsertShortcut": if (bool.TryParse(v, out b)) AllowInsertShortcut = b; break;
+                    case "AutoRealPauseSolo": if (bool.TryParse(v, out b)) AutoRealPauseSolo = b; break;
+                    case "ShowGrimmHpNumbers": if (bool.TryParse(v, out b)) ShowGrimmHpNumbers = b; break;
+                    case "ShowFloatingDamage": if (bool.TryParse(v, out b)) ShowFloatingDamage = b; break;
+                    case "ActiveAccessories": ActiveAccessories = v; break;
+                    case "EngineCustomEnabled": if (bool.TryParse(v, out b)) EngineCustomEnabled = b; break;
+                    case "EnginePreset": if (int.TryParse(v, out i)) EnginePreset = Mathf.Clamp(i, 0, 3); break;
+                    case "EngineFov": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineFov = Mathf.Clamp(f, 38f, 95f); break;
+                    case "EngineFarClip": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineFarClip = Mathf.Clamp(f, 180f, 2500f); break;
+                    case "EngineLodBias": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineLodBias = Mathf.Clamp(f, 0.3f, 4.0f); break;
+                    case "EngineMaxLod": if (int.TryParse(v, out i)) EngineMaxLod = Mathf.Clamp(i, 0, 2); break;
+                    case "EngineTextureLimit": if (int.TryParse(v, out i)) EngineTextureLimit = Mathf.Clamp(i, 0, 2); break;
+                    case "EngineAnisoMode": if (int.TryParse(v, out i)) EngineAnisoMode = Mathf.Clamp(i, 0, 2); break;
+                    case "EngineMsaa": if (int.TryParse(v, out i)) EngineMsaa = (i >= 8 ? 8 : (i >= 4 ? 4 : (i >= 2 ? 2 : 0))); break;
+                    case "EnginePixelLights": if (int.TryParse(v, out i)) EnginePixelLights = Mathf.Clamp(i, 0, 8); break;
+                    case "EngineBlendWeights": if (int.TryParse(v, out i)) EngineBlendWeights = (i >= 4 ? 4 : (i >= 2 ? 2 : 1)); break;
+                    case "EngineSoftVegetation": if (bool.TryParse(v, out b)) EngineSoftVegetation = b; break;
+                    case "EngineTreeDistance": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineTreeDistance = Mathf.Clamp(f, 250f, 3500f); break;
+                    case "EngineDetailDistance": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineDetailDistance = Mathf.Clamp(f, 0f, 220f); break;
+                    case "EngineGrassWind": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineGrassWind = Mathf.Clamp(f, 0f, 2.0f); break;
+                    case "EngineCameraShake": if (bool.TryParse(v, out b)) EngineCameraShake = b; break;
                 }
             }
         }

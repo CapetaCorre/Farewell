@@ -10,12 +10,18 @@ internal sealed class Visual
     readonly Dictionary<Renderer, Material[]> originalMats = new Dictionary<Renderer, Material[]>();
     readonly Dictionary<Light, LightBackup> originalLights = new Dictionary<Light, LightBackup>();
     readonly HashSet<PlayerCharacter> processedPlayers = new HashSet<PlayerCharacter>();
-    readonly List<Texture2D> textures = new List<Texture2D>();
+
 
     SSAOPro ao;
     bool oldAoEnabled;
     float oldLodBias;
     int oldMaxLod;
+    float oldShadowDist;
+    int oldShadowCascades;
+    ShadowResolution oldShadowRes;
+    float appliedShadowDist = -1f;
+    int appliedShadowCascades = -1;
+    int appliedShadowRes = -1;
     Color oldSky, oldEquator, oldGround;
     float oldAmbientInt;
     bool active;
@@ -46,14 +52,56 @@ internal sealed class Visual
             return;
         }
 
-        if (!cfg.DynamicSun) return;
-        if (!sunYawInit)
+        if (cfg.DynamicSun)
         {
-            sunYaw = mainSun.transform.eulerAngles.y;
-            sunYawInit = true;
+            if (!sunYawInit)
+            {
+                sunYaw = mainSun.transform.eulerAngles.y;
+                sunYawInit = true;
+            }
+            sunYaw = (sunYaw + Time.deltaTime * cfg.SunSpeed) % 360f;
+            mainSun.transform.rotation = Quaternion.Euler(cfg.SunPitch, sunYaw, 0f);
         }
-        sunYaw = (sunYaw + Time.deltaTime * cfg.SunSpeed) % 360f;
-        mainSun.transform.rotation = Quaternion.Euler(cfg.SunPitch, sunYaw, 0f);
+
+        ApplyStormLightingOverlay(cfg, 1f);
+    }
+
+    void ApplyStormLightingOverlay(LuzConfig cfg, float dayFactor)
+    {
+        if (!mainSun) return;
+        float rain = postFx ? postFx.CurrentRain : 0f;
+        float flash = postFx ? postFx.LightningFlash : 0f;
+        if (rain <= 0.005f && flash <= 0.005f && !cfg.DayNightCycle)
+        {
+            LightBackup b0;
+            if (originalLights.TryGetValue(mainSun, out b0))
+            {
+                Color tempTint = Mathf.Abs(cfg.SunTempKelvin - 6500f) < 100f ? Color.white : KelvinToColor(cfg.SunTempKelvin);
+                mainSun.color = tempTint == Color.white ? b0.color : b0.color * tempTint;
+                mainSun.intensity = b0.intensity * cfg.SunIntensity;
+                mainSun.shadowStrength = cfg.ShadowStrength;
+            }
+            RenderSettings.ambientSkyColor = oldSky;
+            RenderSettings.ambientEquatorColor = oldEquator;
+            RenderSettings.ambientGroundColor = oldGround;
+            RenderSettings.ambientIntensity = oldAmbientInt;
+            return;
+        }
+        if (rain <= 0.005f && flash <= 0.005f) return;
+
+        // Nuvens carregadas de tempestade: reduz sol direto amarelo, suaviza sombras duras e esfria o ambiente
+        Color stormSunCol = new Color(0.54f, 0.63f, 0.78f);
+        Color flashCol = new Color(0.82f, 0.90f, 1.0f);
+        mainSun.color = Color.Lerp(Color.Lerp(mainSun.color, stormSunCol, rain * 0.78f), flashCol, flash * 0.85f);
+        mainSun.intensity = mainSun.intensity * Mathf.Lerp(1.0f, 0.44f, rain) + flash * 1.45f;
+        mainSun.shadowStrength = Mathf.Clamp01(Mathf.Lerp(mainSun.shadowStrength, 0.30f, rain * 0.88f) + flash * 0.35f);
+
+        Color stormSky = Color.Lerp(new Color(0.10f, 0.14f, 0.22f), new Color(0.24f, 0.30f, 0.40f), dayFactor);
+        Color stormEq  = Color.Lerp(new Color(0.08f, 0.11f, 0.18f), new Color(0.18f, 0.23f, 0.31f), dayFactor);
+        Color stormGnd = Color.Lerp(new Color(0.05f, 0.07f, 0.11f), new Color(0.10f, 0.13f, 0.18f), dayFactor);
+        RenderSettings.ambientSkyColor = Color.Lerp(RenderSettings.ambientSkyColor, stormSky, rain * 0.82f) + flashCol * (flash * 0.28f);
+        RenderSettings.ambientEquatorColor = Color.Lerp(RenderSettings.ambientEquatorColor, stormEq, rain * 0.82f) + flashCol * (flash * 0.20f);
+        RenderSettings.ambientGroundColor = Color.Lerp(RenderSettings.ambientGroundColor, stormGnd, rain * 0.80f);
     }
 
     void ApplyDayNightLighting(LuzConfig cfg)
@@ -75,36 +123,40 @@ internal sealed class Visual
 
         mainSun.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
         mainSun.shadows = LightShadows.Soft;
-        mainSun.shadowStrength = Mathf.Lerp(cfg.ShadowStrength, 0.85f, nightFactor);
+        mainSun.shadowStrength = Mathf.Lerp(cfg.ShadowStrength, 0.72f, nightFactor);
         mainSun.shadowBias = 0.025f;
         mainSun.shadowNormalBias = 0.30f;
 
         Color dayCol = Mathf.Abs(cfg.SunTempKelvin - 6500f) < 100f ? sunBak.color : sunBak.color * KelvinToColor(cfg.SunTempKelvin);
         Color goldenCol = new Color(1.0f, 0.62f, 0.30f);
-        Color moonCol = new Color(0.45f, 0.62f, 0.98f);
+        Color moonCol = new Color(0.58f, 0.72f, 0.98f);
 
         Color sunCol = Color.Lerp(dayCol, goldenCol, horizon * 0.72f);
         sunCol = Color.Lerp(sunCol, moonCol, nightFactor);
         mainSun.color = sunCol;
-        mainSun.intensity = sunBak.intensity * cfg.SunIntensity * Mathf.Lerp(0.38f, 1.05f, dayFactor);
+        mainSun.intensity = sunBak.intensity * cfg.SunIntensity * Mathf.Lerp(0.62f, 1.05f, dayFactor);
 
-        // Luz ambiente acompanha dia/noite
-        RenderSettings.ambientSkyColor = Color.Lerp(new Color(0.06f, 0.09f, 0.18f), oldSky, dayFactor);
-        RenderSettings.ambientEquatorColor = Color.Lerp(new Color(0.05f, 0.07f, 0.13f), oldEquator, dayFactor);
-        RenderSettings.ambientGroundColor = Color.Lerp(new Color(0.03f, 0.04f, 0.07f), oldGround, dayFactor);
-        RenderSettings.ambientIntensity = Mathf.Lerp(0.55f, oldAmbientInt, dayFactor);
+        // Luz ambiente acompanha dia/noite (noite mais clara e tranquila)
+        RenderSettings.ambientSkyColor = Color.Lerp(new Color(0.14f, 0.19f, 0.32f), oldSky, dayFactor);
+        RenderSettings.ambientEquatorColor = Color.Lerp(new Color(0.11f, 0.15f, 0.24f), oldEquator, dayFactor);
+        RenderSettings.ambientGroundColor = Color.Lerp(new Color(0.07f, 0.09f, 0.14f), oldGround, dayFactor);
+        RenderSettings.ambientIntensity = Mathf.Lerp(0.88f, oldAmbientInt, dayFactor);
 
-        // Luzes do mapa (Point/Spot) ficam mais fortes e amplas a noite
+        // Luzes do mapa (Point/Spot) ficam mais fortes e amplas a noite ou na tempestade
+        float stormBoost = postFx ? postFx.CurrentRain * 0.55f : 0f;
+        float artificialFactor = Mathf.Clamp01(nightFactor + stormBoost);
         foreach (var pair in originalLights)
         {
             Light l = pair.Key;
             if (!l || l == mainSun) continue;
             if (l.type == LightType.Point || l.type == LightType.Spot)
             {
-                l.range = pair.Value.range * Mathf.Lerp(1.1f, 1.55f, nightFactor);
-                l.intensity = pair.Value.intensity * Mathf.Lerp(1.0f, 1.85f, nightFactor);
+                l.range = pair.Value.range * Mathf.Lerp(1.1f, 1.55f, artificialFactor);
+                l.intensity = pair.Value.intensity * Mathf.Lerp(1.0f, 1.85f, artificialFactor);
             }
         }
+
+        ApplyStormLightingOverlay(cfg, dayFactor);
     }
 
     public bool ReloadShader()
@@ -150,6 +202,12 @@ internal sealed class Visual
 
             oldLodBias = QualitySettings.lodBias;
             oldMaxLod = QualitySettings.maximumLODLevel;
+            oldShadowDist = QualitySettings.shadowDistance;
+            oldShadowCascades = QualitySettings.shadowCascades;
+            oldShadowRes = QualitySettings.shadowResolution;
+            appliedShadowDist = -1f;
+            appliedShadowCascades = -1;
+            appliedShadowRes = -1;
             oldSky = RenderSettings.ambientSkyColor;
             oldEquator = RenderSettings.ambientEquatorColor;
             oldGround = RenderSettings.ambientGroundColor;
@@ -170,10 +228,23 @@ internal sealed class Visual
             if (postFx) postFx.UpdateConfig(cfg);
         }
 
-        // Atualiza qualidade das sombras CSM conforme o menu (sem forcar lodBias=4 silenciosamente)
-        QualitySettings.shadowDistance = cfg.ShadowDistance;
-        QualitySettings.shadowCascades = cfg.ShadowCascades;
-        QualitySettings.shadowResolution = (ShadowResolution)Mathf.Clamp(cfg.ShadowRes, 0, 3);
+        // Atualiza qualidade das sombras CSM conforme o menu (somente quando mudar, evitando setter 4x/s)
+        if (Mathf.Abs(appliedShadowDist - cfg.ShadowDistance) > 0.01f)
+        {
+            appliedShadowDist = cfg.ShadowDistance;
+            QualitySettings.shadowDistance = cfg.ShadowDistance;
+        }
+        if (appliedShadowCascades != cfg.ShadowCascades)
+        {
+            appliedShadowCascades = cfg.ShadowCascades;
+            QualitySettings.shadowCascades = cfg.ShadowCascades;
+        }
+        int clampedRes = Mathf.Clamp(cfg.ShadowRes, 0, 3);
+        if (appliedShadowRes != clampedRes)
+        {
+            appliedShadowRes = clampedRes;
+            QualitySettings.shadowResolution = (ShadowResolution)clampedRes;
+        }
 
         // Materiais dos personagens (cacheado por jogador para evitar alocacoes 4x/s)
         foreach (PlayerCharacter player in players)
@@ -196,7 +267,7 @@ internal sealed class Visual
                     string name = mat.name.ToLowerInvariant();
                     string shader = mat.shader.name;
                     if (!shader.Contains("RWBYtoon") && !name.Contains("crescentrose") && !name.Contains("myrt")) continue;
-                    if (!variants.ContainsKey(mat)) variants.Add(mat, CreateMaterial(mat, name));
+                    if (!variants.ContainsKey(mat)) variants.Add(mat, CreateMaterial(mat));
                     output[i] = variants[mat];
                     changed = true;
                 }
@@ -292,121 +363,13 @@ internal sealed class Visual
         return new Color(r, g, b, 1f);
     }
 
-    Material CreateMaterial(Material source, string name)
+    Material CreateMaterial(Material source)
     {
         var mat = new Material(source);
-        bool metal = name.Contains("crescentrose") || name.Contains("weapon") || name == "myrt";
-        Shader standard = Shader.Find("Standard");
-
-        if (metal && standard && standard.isSupported && source.mainTexture)
-        {
-            mat.shader = standard;
-            mat.shaderKeywords = new[] { "_ALPHATEST_ON", "_NORMALMAP" };
-            mat.SetFloat("_Mode", 1);
-            mat.SetFloat("_Cutoff", 0.32f);
-            mat.SetFloat("_Metallic", 0.55f);
-            mat.SetFloat("_Glossiness", 0.72f);
-            mat.SetColor("_Color", new Color(0.95f, 0.95f, 0.96f, 1f));
-            mat.renderQueue = 2450;
-        }
-        else
-        {
-            if (mat.HasProperty("_RampSmooth")) mat.SetFloat("_RampSmooth", 0.30f);
-            if (mat.HasProperty("_RampThreshold")) mat.SetFloat("_RampThreshold", 0.40f);
-            if (mat.HasProperty("_SColor"))
-                mat.SetColor("_SColor", new Color(0.52f, 0.49f, 0.56f, 1f));
-            if (mat.HasProperty("_HColor"))
-                mat.SetColor("_HColor", new Color(1.00f, 0.99f, 0.97f, 1f));
-            if (mat.HasProperty("_Color"))
-                mat.SetColor("_Color", new Color(0.98f, 0.97f, 0.96f, 1f));
-        }
-
-        if (mat.HasProperty("_BumpMap") && mat.mainTexture && (name.Contains("ruby") || metal))
-        {
-            try
-            {
-                float t0 = Time.realtimeSinceStartup;
-                var bump = Detail(mat.mainTexture, metal);
-                textures.Add(bump);
-                mat.SetTexture("_BumpMap", bump);
-                if (!metal && mat.HasProperty("_Mask1"))
-                {
-                    var mask = HairLight(mat.mainTexture);
-                    textures.Add(mask);
-                    mat.SetTexture("_Mask1", mask);
-                    mat.SetColor("_IllumColor", new Color(0.11f, 0.08f, 0.07f));
-                }
-                mat.EnableKeyword("TCP2_BUMP");
-                float ms = (Time.realtimeSinceStartup - t0) * 1000f;
-                if (ms > 2f) Debug.Log("[Luz] CreateMaterial " + name + " (" + ms.ToString("F1") + " ms)");
-            }
-            catch (Exception e) { Debug.LogWarning("[Luz] normal " + e.Message); }
-        }
+        // Preserve RWBYtoon, its outline pass, RenderType, colors and keywords.
+        if (mat.shader && mat.shader.name.Contains("RWBYtoon") && mat.HasProperty("_RampSmooth"))
+            mat.SetFloat("_RampSmooth", 0.30f);
         return mat;
-    }
-
-    static Texture2D HairLight(Texture source)
-    {
-        var mask = Read(source, 512);
-        var pixels = mask.GetPixels32();
-        for (int i = 0; i < pixels.Length; i++)
-        {
-            Color32 c = pixels[i];
-            float tint = c.r > c.g * 1.6f && c.g < 60 && c.r < 135 ? 0.32f : 0.02f;
-            byte value = (byte)(255 * tint * Mathf.Clamp01(1 - Mathf.Abs(c.r - 60) / 90f));
-            pixels[i] = new Color32(value, value, value, value);
-        }
-        mask.SetPixels32(pixels);
-        mask.Apply(true, true);
-        return mask;
-    }
-
-    static Texture2D Detail(Texture source, bool metal)
-    {
-        const int size = 512;
-        var result = Read(source, size);
-        var pixels = result.GetPixels32();
-        for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
-            {
-                int i = y * size + x;
-                Color32 c = pixels[i];
-                bool fabric = c.r < 85 || (c.r > c.g * 1.8f && c.g < 75);
-                float strength = metal ? 6 : fabric ? 9 : 0;
-                float dx = Mathf.Sin(x * 1.57f + 0.3f * Mathf.Sin(y * 0.11f));
-                float dy = Mathf.Sin(y * 1.57f + 0.35f * Mathf.Sin(x * 0.1f));
-                if (metal) dx = Mathf.Sin(x * 0.2f);
-                byte nx = (byte)(128 + strength * dx);
-                byte ny = (byte)(128 + strength * dy);
-                pixels[i] = new Color32(nx, ny, 254, nx);
-            }
-        result.SetPixels32(pixels);
-        result.Apply(true, true);
-        return result;
-    }
-
-    static Texture2D Read(Texture source, int size)
-    {
-        var previous = RenderTexture.active;
-        var temp = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32);
-        var result = new Texture2D(size, size, TextureFormat.RGBA32, true, true);
-        try
-        {
-            Graphics.Blit(source, temp);
-            RenderTexture.active = temp;
-            result.ReadPixels(new Rect(0, 0, size, size), 0, 0);
-            return result;
-        }
-        catch
-        {
-            UnityEngine.Object.Destroy(result);
-            throw;
-        }
-        finally
-        {
-            RenderTexture.active = previous;
-            RenderTexture.ReleaseTemporary(temp);
-        }
     }
 
     public void Restore()
@@ -444,6 +407,12 @@ internal sealed class Visual
         }
         QualitySettings.lodBias = oldLodBias;
         QualitySettings.maximumLODLevel = oldMaxLod;
+        QualitySettings.shadowDistance = oldShadowDist;
+        QualitySettings.shadowCascades = oldShadowCascades;
+        QualitySettings.shadowResolution = oldShadowRes;
+        appliedShadowDist = -1f;
+        appliedShadowCascades = -1;
+        appliedShadowRes = -1;
         RenderSettings.ambientSkyColor = oldSky;
         RenderSettings.ambientEquatorColor = oldEquator;
         RenderSettings.ambientGroundColor = oldGround;
@@ -452,8 +421,7 @@ internal sealed class Visual
         foreach (var pair in originalMats)
             if (pair.Key) pair.Key.sharedMaterials = pair.Value;
         foreach (Material mat in variants.Values) UnityEngine.Object.Destroy(mat);
-        foreach (Texture2D tex in textures) UnityEngine.Object.Destroy(tex);
-        textures.Clear();
+
         originalMats.Clear();
         processedPlayers.Clear();
         variants.Clear();
@@ -467,6 +435,7 @@ internal sealed class LuzPostFX : MonoBehaviour
     Camera cam;
     Light sun;
     LuzConfig cfg;
+    readonly TextureUpscaler upscaler = new TextureUpscaler();
     ShaderBridge bridge;
     CommandBuffer depthCmd;
     RenderTexture rtOutput, rtDepthNormals;
@@ -516,6 +485,421 @@ internal sealed class LuzPostFX : MonoBehaviour
         initialized = true;
     }
 
+    float currentRain;
+    float currentWetness;
+    float weatherTimer;
+    bool weatherTimerInit;
+    int lastWeatherMode = -1;
+    float lightningTimer = 7f;
+    float lightningAge = 99f;
+    float lightningFlash;
+
+    public float CurrentRain { get { return currentRain; } }
+    public float LightningFlash { get { return lightningFlash; } }
+
+    GameObject rainObj;
+    ParticleSystem rainPS;
+    GameObject farRainObj;
+    ParticleSystem farRainPS;
+    GameObject mistObj;
+    ParticleSystem mistPS;
+    GameObject splashObj;
+    ParticleSystem splashPS;
+    Material rainMat;
+    Material farRainMat;
+    Material mistMat;
+    Material splashMat;
+    Texture2D rainDropTex;
+    Texture2D mistTex;
+    Texture2D splashTex;
+
+    static Texture2D CreateRainDropTex()
+    {
+        const int w = 16, h = 64;
+        var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+        tex.wrapMode = TextureWrapMode.Clamp;
+        tex.filterMode = FilterMode.Bilinear;
+        var pixels = new Color32[w * h];
+        for (int y = 0; y < h; y++)
+        {
+            float v = y / (float)(h - 1);
+            float vert;
+            if (v < 0.25f)
+            {
+                float t = v / 0.25f;
+                vert = t * t * (3f - 2f * t);
+            }
+            else
+            {
+                float t = 1f - (v - 0.25f) / 0.75f;
+                vert = Mathf.Pow(Mathf.Clamp01(t), 1.45f);
+            }
+            for (int x = 0; x < w; x++)
+            {
+                float u = x / (float)(w - 1);
+                float horiz = Mathf.Pow(Mathf.Clamp01(1f - Mathf.Abs(u - 0.5f) * 2f), 1.85f);
+                byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(horiz * vert * 255f), 0, 255);
+                pixels[y * w + x] = new Color32(228, 240, 255, a);
+            }
+        }
+        tex.SetPixels32(pixels);
+        tex.Apply(false, true);
+        return tex;
+    }
+
+    static Texture2D CreateMistTex()
+    {
+        const int s = 64;
+        var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
+        tex.wrapMode = TextureWrapMode.Clamp;
+        tex.filterMode = FilterMode.Bilinear;
+        var pixels = new Color32[s * s];
+        for (int y = 0; y < s; y++)
+        {
+            float dy = (y / (float)(s - 1)) * 2f - 1f;
+            for (int x = 0; x < s; x++)
+            {
+                float dx = (x / (float)(s - 1)) * 2f - 1f;
+                float r = Mathf.Sqrt(dx * dx + dy * dy);
+                float soft = Mathf.Pow(Mathf.Clamp01(1f - r), 2.2f);
+                byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(soft * 255f), 0, 255);
+                pixels[y * s + x] = new Color32(195, 212, 235, a);
+            }
+        }
+        tex.SetPixels32(pixels);
+        tex.Apply(false, true);
+        return tex;
+    }
+
+    static Texture2D CreateSplashTex()
+    {
+        const int s = 32;
+        var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
+        tex.wrapMode = TextureWrapMode.Clamp;
+        tex.filterMode = FilterMode.Bilinear;
+        var pixels = new Color32[s * s];
+        for (int y = 0; y < s; y++)
+        {
+            float dy = (y / (float)(s - 1)) * 2f - 1f;
+            for (int x = 0; x < s; x++)
+            {
+                float dx = (x / (float)(s - 1)) * 2f - 1f;
+                float r = Mathf.Sqrt(dx * dx + dy * dy);
+                float ring = Mathf.Exp(-Mathf.Pow((r - 0.62f) / 0.17f, 2f));
+                float core = Mathf.Clamp01(1f - r / 0.36f) * 0.38f;
+                float edgeFade = 1f - Mathf.Clamp01((r - 0.82f) / 0.18f);
+                float alpha = Mathf.Clamp01((ring + core) * edgeFade);
+                byte a = (byte)Mathf.Clamp(Mathf.RoundToInt(alpha * 255f), 0, 255);
+                pixels[y * s + x] = new Color32(232, 244, 255, a);
+            }
+        }
+        tex.SetPixels32(pixels);
+        tex.Apply(false, true);
+        return tex;
+    }
+
+    static void ConfigureRainEmitter(
+        GameObject go,
+        ParticleSystem ps,
+        Vector3 boxSize,
+        float lifetime,
+        float size,
+        int maxPart,
+        float lenScale,
+        Material mat)
+    {
+        go.transform.rotation = Quaternion.identity; // ZERO rotacao: X=largura, Y=altura, Z=profundidade real 360 graus!
+        ps.simulationSpace = ParticleSystemSimulationSpace.World;
+        ps.startLifetime = lifetime;
+        ps.startSpeed = 0f; // velocidade controlada 100% em World Space pelo velocityOverLifetime
+        ps.startSize = size;
+        ps.startColor = Color.white;
+        ps.maxParticles = maxPart;
+        ps.gravityModifier = 0f;
+
+        var shape = ps.shape;
+        shape.enabled = true;
+        shape.shapeType = ParticleSystemShapeType.Box;
+        shape.box = boxSize;
+
+        var vol = ps.velocityOverLifetime;
+        vol.enabled = true;
+        vol.space = ParticleSystemSimulationSpace.World;
+        vol.x = new ParticleSystem.MinMaxCurve(-5.5f);
+        vol.y = new ParticleSystem.MinMaxCurve(-36f);
+        vol.z = new ParticleSystem.MinMaxCurve(-3.0f);
+
+        var renderer = go.GetComponent<ParticleSystemRenderer>();
+        renderer.renderMode = ParticleSystemRenderMode.Stretch;
+        renderer.cameraVelocityScale = 0f;
+        renderer.velocityScale = 0.042f;
+        renderer.lengthScale = lenScale;
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+        if (mat) renderer.material = mat;
+
+        var em = ps.emission;
+        em.enabled = true;
+        em.rate = new ParticleSystem.MinMaxCurve(0f);
+    }
+
+    static void SetTint(Material m, Color c)
+    {
+        if (!m) return;
+        if (m.HasProperty("_TintColor")) m.SetColor("_TintColor", c);
+        else if (m.HasProperty("_Color")) m.SetColor("_Color", c);
+    }
+
+    void EnsureRain3D()
+    {
+        if (rainPS || !cam) return;
+
+        Shader sh = Shader.Find("Particles/Alpha Blended");
+        if (!sh) sh = Shader.Find("Sprites/Default");
+
+        if (!rainDropTex) rainDropTex = CreateRainDropTex();
+        if (!mistTex) mistTex = CreateMistTex();
+        if (!splashTex) splashTex = CreateSplashTex();
+
+        if (sh)
+        {
+            rainMat = new Material(sh) { mainTexture = rainDropTex };
+            SetTint(rainMat, new Color(0.56f, 0.62f, 0.72f, 0.52f));
+
+            farRainMat = new Material(sh) { mainTexture = rainDropTex };
+            SetTint(farRainMat, new Color(0.52f, 0.58f, 0.68f, 0.38f));
+
+            mistMat = new Material(sh) { mainTexture = mistTex };
+            SetTint(mistMat, new Color(0.46f, 0.52f, 0.62f, 0.14f));
+
+            splashMat = new Material(sh) { mainTexture = splashTex };
+            SetTint(splashMat, new Color(0.60f, 0.68f, 0.78f, 0.56f));
+        }
+
+        // 1. Camada Proxima/Media 360 graus ao redor do jogador e camera (76m x 10m x 76m)
+        rainObj = new GameObject("Farewell_RainNear");
+        rainPS = rainObj.AddComponent<ParticleSystem>();
+        ConfigureRainEmitter(rainObj, rainPS, new Vector3(76f, 10f, 76f), 0.95f, 0.028f, 5500, 6.2f, rainMat);
+
+        // 2. Camada Mapa Inteiro / Vale Distante (220m x 22m x 220m cobrindo o cenario todo!)
+        farRainObj = new GameObject("Farewell_RainFar");
+        farRainPS = farRainObj.AddComponent<ParticleSystem>();
+        ConfigureRainEmitter(farRainObj, farRainPS, new Vector3(220f, 22f, 220f), 1.45f, 0.072f, 5000, 8.8f, farRainMat);
+
+        // 3. Rajadas de nevoa/cortina de tempestade 3D varrendo o mapa com o vento
+        mistObj = new GameObject("Farewell_StormMist");
+        mistPS = mistObj.AddComponent<ParticleSystem>();
+        mistObj.transform.rotation = Quaternion.identity;
+        mistPS.simulationSpace = ParticleSystemSimulationSpace.World;
+        mistPS.startLifetime = 3.4f;
+        mistPS.startSpeed = 0f;
+        mistPS.startSize = 24f;
+        mistPS.startColor = new Color(0.75f, 0.82f, 0.92f, 0.65f);
+        mistPS.maxParticles = 110;
+        mistPS.gravityModifier = 0f;
+        var mShape = mistPS.shape;
+        mShape.enabled = true;
+        mShape.shapeType = ParticleSystemShapeType.Box;
+        mShape.box = new Vector3(150f, 16f, 150f);
+        var mVol = mistPS.velocityOverLifetime;
+        mVol.enabled = true;
+        mVol.space = ParticleSystemSimulationSpace.World;
+        mVol.x = new ParticleSystem.MinMaxCurve(-15f);
+        mVol.y = new ParticleSystem.MinMaxCurve(-1.6f);
+        mVol.z = new ParticleSystem.MinMaxCurve(-8.5f);
+        var mCol = mistPS.colorOverLifetime;
+        mCol.enabled = true;
+        var mGrad = new Gradient();
+        mGrad.SetKeys(
+            new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+            new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.85f, 0.3f), new GradientAlphaKey(0.85f, 0.7f), new GradientAlphaKey(0f, 1f) }
+        );
+        mCol.color = new ParticleSystem.MinMaxGradient(mGrad);
+        var mRen = mistObj.GetComponent<ParticleSystemRenderer>();
+        mRen.renderMode = ParticleSystemRenderMode.Billboard;
+        mRen.shadowCastingMode = ShadowCastingMode.Off;
+        mRen.receiveShadows = false;
+        if (mistMat) mRen.material = mistMat;
+        var mEm = mistPS.emission;
+        mEm.enabled = true;
+        mEm.rate = new ParticleSystem.MinMaxCurve(0f);
+
+        // 4. Splashes densos no chao ao redor de toda a area (44m x 44m)
+        splashObj = new GameObject("Farewell_RainSplash");
+        splashPS = splashObj.AddComponent<ParticleSystem>();
+        splashObj.transform.rotation = Quaternion.identity;
+        splashPS.simulationSpace = ParticleSystemSimulationSpace.World;
+        splashPS.startLifetime = 0.24f;
+        splashPS.startSpeed = 0f;
+        splashPS.startSize = 0.30f;
+        splashPS.startColor = new Color(0.82f, 0.90f, 1.0f, 0.52f);
+        splashPS.maxParticles = 1100;
+        splashPS.gravityModifier = 0f;
+
+        var sShape = splashPS.shape;
+        sShape.enabled = true;
+        sShape.shapeType = ParticleSystemShapeType.Box;
+        sShape.box = new Vector3(44f, 0.35f, 44f);
+
+        var sol = splashPS.sizeOverLifetime;
+        sol.enabled = true;
+        sol.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.30f, 1f, 1.35f));
+
+        var col = splashPS.colorOverLifetime;
+        col.enabled = true;
+        var grad = new Gradient();
+        grad.SetKeys(
+            new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+            new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.65f, 0.45f), new GradientAlphaKey(0f, 1f) }
+        );
+        col.color = new ParticleSystem.MinMaxGradient(grad);
+
+        var sRenderer = splashObj.GetComponent<ParticleSystemRenderer>();
+        sRenderer.renderMode = ParticleSystemRenderMode.HorizontalBillboard;
+        sRenderer.shadowCastingMode = ShadowCastingMode.Off;
+        sRenderer.receiveShadows = false;
+        if (splashMat) sRenderer.material = splashMat;
+
+        var sEm = splashPS.emission;
+        sEm.enabled = true;
+        sEm.rate = new ParticleSystem.MinMaxCurve(0f);
+    }
+
+    static void SetEmissionRate(ParticleSystem ps, float rate)
+    {
+        if (!ps) return;
+        var em = ps.emission;
+        em.rate = new ParticleSystem.MinMaxCurve(rate);
+    }
+
+    static void SetFallVelocity(ParticleSystem ps, float vx, float vy, float vz)
+    {
+        if (!ps) return;
+        var vol = ps.velocityOverLifetime;
+        vol.x = new ParticleSystem.MinMaxCurve(vx);
+        vol.y = new ParticleSystem.MinMaxCurve(vy);
+        vol.z = new ParticleSystem.MinMaxCurve(vz);
+    }
+
+    void UpdateRain3D()
+    {
+        if (currentRain <= 0.01f || cfg == null || !cfg.RainParticles)
+        {
+            SetEmissionRate(rainPS, 0f);
+            SetEmissionRate(farRainPS, 0f);
+            SetEmissionRate(mistPS, 0f);
+            SetEmissionRate(splashPS, 0f);
+            return;
+        }
+        EnsureRain3D();
+        if (!rainPS || !cam) return;
+
+        Transform ct = cam.transform;
+        Vector3 flatFwd = ct.forward;
+        flatFwd.y = 0f;
+        if (flatFwd.sqrMagnitude > 0.001f) flatFwd.Normalize();
+        else flatFwd = Vector3.forward;
+
+        // Vento aumenta conforme a intensidade (Chuva Fraca = quase vertical, Tempestade = vento forte inclinado)
+        float windScale = Mathf.Lerp(0.25f, 1.35f, currentRain);
+        float fallSpeed = Mathf.Lerp(-28f, -40f, currentRain);
+        SetFallVelocity(rainPS, -6.5f * windScale, fallSpeed, -3.6f * windScale);
+        SetFallVelocity(farRainPS, -7.5f * windScale, fallSpeed * 1.08f, -4.2f * windScale);
+
+        // Cobertura 360 graus perto + cobertura gigante no mapa inteiro
+        rainObj.transform.position = ct.position + flatFwd * 12f + Vector3.up * 17f;
+        SetEmissionRate(rainPS, currentRain * 4200f);
+        if (!rainPS.isPlaying) rainPS.Play();
+
+        if (farRainPS && farRainObj)
+        {
+            farRainObj.transform.position = ct.position + flatFwd * 52f + Vector3.up * 30f;
+            SetEmissionRate(farRainPS, currentRain * 3600f);
+            if (!farRainPS.isPlaying) farRainPS.Play();
+        }
+
+        if (mistPS && mistObj)
+        {
+            mistObj.transform.position = ct.position + flatFwd * 38f + Vector3.up * 7f;
+            float mistFactor = Mathf.Clamp01((currentRain - 0.42f) / 0.58f);
+            SetEmissionRate(mistPS, mistFactor * 30f);
+            if (mistFactor > 0.01f && !mistPS.isPlaying) mistPS.Play();
+        }
+
+        if (splashPS && splashObj)
+        {
+            Vector3 probeOrigin = ct.position + flatFwd * 10f + Vector3.up * 4.0f;
+            RaycastHit hit;
+            float groundY = Physics.Raycast(probeOrigin, Vector3.down, out hit, 25f)
+                ? hit.point.y + 0.05f
+                : ct.position.y - 1.5f;
+            splashObj.transform.position = new Vector3(probeOrigin.x, groundY, probeOrigin.z);
+            SetEmissionRate(splashPS, currentRain * 780f);
+            if (!splashPS.isPlaying) splashPS.Play();
+        }
+    }
+
+    void UpdateWeather()
+    {
+        if (cfg == null) return;
+        float dt = Time.deltaTime;
+        if (cfg.WeatherAuto)
+        {
+            if (!weatherTimerInit)
+            {
+                weatherTimer = UnityEngine.Random.Range(Mathf.Max(0.5f, cfg.RainMinMinutes), Mathf.Max(cfg.RainMinMinutes + 0.5f, cfg.RainMaxMinutes)) * 60f;
+                weatherTimerInit = true;
+            }
+            weatherTimer -= dt;
+            if (weatherTimer <= 0f)
+            {
+                cfg.WeatherMode = cfg.WeatherMode == 0 ? UnityEngine.Random.Range(1, 4) : 0;
+                weatherTimer = UnityEngine.Random.Range(Mathf.Max(0.5f, cfg.RainMinMinutes), Mathf.Max(cfg.RainMinMinutes + 0.5f, cfg.RainMaxMinutes)) * 60f;
+            }
+        }
+
+        float targetRain = cfg.WeatherMode == 1 ? 0.36f : (cfg.WeatherMode == 2 ? 0.76f : (cfg.WeatherMode == 3 ? 1.0f : 0f));
+
+        // Quando o usuario troca manualmente no PageDown (WeatherAuto == false), responde rapido e ja mostra as pocas crescendo em poucos segundos
+        bool manualSwitch = !cfg.WeatherAuto && cfg.WeatherMode != lastWeatherMode;
+        lastWeatherMode = cfg.WeatherMode;
+        if (manualSwitch && targetRain > 0.05f && currentWetness < 0.25f)
+            currentWetness = 0.28f;
+
+        float rainRate = cfg.WeatherAuto ? 0.35f : 2.2f;
+        currentRain = Mathf.MoveTowards(currentRain, targetRain, dt * rainRate);
+
+        float targetWet = targetRain > 0.05f ? Mathf.Clamp01(0.32f + targetRain * 0.68f) : 0f;
+        float wetUpRate = cfg.WeatherAuto ? (0.09f + currentRain * 0.08f) : 0.42f;
+        float wetDryRate = cfg.WeatherAuto ? 0.025f : 0.28f;
+        currentWetness = Mathf.MoveTowards(currentWetness, targetWet, dt * (targetWet > currentWetness ? wetUpRate : wetDryRate));
+
+        // Relampagos ocasionais no modo Tempestade (modo 3)
+        if (cfg.WeatherMode == 3 && currentRain > 0.75f)
+        {
+            lightningTimer -= dt;
+            if (lightningTimer <= 0f)
+            {
+                lightningAge = 0f;
+                lightningTimer = UnityEngine.Random.Range(6.5f, 15.0f);
+            }
+        }
+        if (lightningAge < 1.2f)
+        {
+            lightningAge += dt;
+            // Pulso duplo realista de relampago
+            float p1 = Mathf.Exp(-Mathf.Pow((lightningAge - 0.05f) / 0.045f, 2f));
+            float p2 = Mathf.Exp(-Mathf.Pow((lightningAge - 0.19f) / 0.075f, 2f)) * 0.72f;
+            lightningFlash = Mathf.Clamp01(p1 + p2);
+        }
+        else
+        {
+            lightningFlash = 0f;
+        }
+
+        UpdateRain3D();
+    }
+
     public void UpdateConfig(LuzConfig config)
     {
         cfg = config;
@@ -535,7 +919,7 @@ internal sealed class LuzPostFX : MonoBehaviour
         rtOutput.filterMode = FilterMode.Bilinear;
         rtOutput.Create();
 
-        rtDepthNormals = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
+        rtDepthNormals = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
         rtDepthNormals.filterMode = FilterMode.Point;
         rtDepthNormals.Create();
 
@@ -547,12 +931,21 @@ internal sealed class LuzPostFX : MonoBehaviour
         if (!cam || !rtDepthNormals) return;
         if (depthCmd != null)
         {
-            cam.RemoveCommandBuffer(CameraEvent.AfterDepthNormalsTexture, depthCmd);
+            cam.RemoveCommandBuffer(CameraEvent.BeforeImageEffectsOpaque, depthCmd);
             depthCmd.Dispose();
         }
         depthCmd = new CommandBuffer { name = "Farewell_DepthNormals" };
+        // DeferredShading may skip AfterDepthNormalsTexture. Copy the packed
+        // global while it is still bound for this camera, before post effects.
         depthCmd.Blit(BuiltinRenderTextureType.DepthNormals, rtDepthNormals);
-        cam.AddCommandBuffer(CameraEvent.AfterDepthNormalsTexture, depthCmd);
+        depthCmd.SetRenderTarget(BuiltinRenderTextureType.CameraTarget);
+        cam.AddCommandBuffer(CameraEvent.BeforeImageEffectsOpaque, depthCmd);
+    }
+
+    void OnPreCull()
+    {
+        if (initialized && cam)
+            cam.depthTextureMode |= DepthTextureMode.DepthNormals;
     }
 
     void OnRenderImage(RenderTexture src, RenderTexture dest)
@@ -565,8 +958,10 @@ internal sealed class LuzPostFX : MonoBehaviour
 
         EnsureRenderTextures(src.width, src.height);
 
+        if (bridge.IsReady) upscaler.Tick(cfg, cam, bridge);
         ShaderParams p = BuildParams(src.width, src.height);
-        bridge.PrepareFrame(src, rtOutput, rtDepthNormals, ref p);
+        Matrix4x4 viewProj = cam.projectionMatrix * cam.worldToCameraMatrix;
+        bridge.PrepareFrame(src, rtOutput, rtDepthNormals, ref p, viewProj);
         GL.IssuePluginEvent(bridge.CallbackPtr, 1);
 
         if (bridge.IsReady)
@@ -577,6 +972,7 @@ internal sealed class LuzPostFX : MonoBehaviour
 
     ShaderParams BuildParams(int w, int h)
     {
+        UpdateWeather();
         Transform ct = cam.transform;
         Vector3 sunDir = sun ? -sun.transform.forward : new Vector3(0.35f, 0.72f, 0.48f).normalized;
         Color sunCol = sun ? sun.color : new Color(1f, 0.94f, 0.84f);
@@ -623,7 +1019,7 @@ internal sealed class LuzPostFX : MonoBehaviour
                 glassOpen ? glassStyle : 0f,
                 glassOpen ? glassRefraction : 1f,
                 photoFilterMode > 0 ? PackRgb24(photoAuraColor) : 0f,
-                0f),
+                lightningFlash),
             GlassRect = glassOpen
                 ? new Vector4(
                     glassRect.x * (w / (float)Mathf.Max(1, Screen.width)),
@@ -633,7 +1029,13 @@ internal sealed class LuzPostFX : MonoBehaviour
                 : Vector4.zero,
             GlassParams = glassOpen
                 ? new Vector4(1f, 24f * Mathf.Clamp(h / 1080f, 0.7f, 1.5f), 0.17f, 1.35f)
-                : Vector4.zero
+                : Vector4.zero,
+            NeuralParams = new Vector4(cfg.NeuralRenderMode, cfg.NeuralRenderMode >= 2 || cfg.EnableSharpen ? cfg.NeuralStrength : 0f, cfg.NeuralAntiAlias, 0f),
+            WeatherParams = new Vector4(
+                cfg.EnableEmissive ? cfg.EmissiveBoost : 0f,
+                cfg.EnableVolumetricFog ? cfg.VolumetricFogDensity : 0f,
+                cfg.RainParticles ? currentRain : 0f,
+                cfg.EnableWetReflection ? Mathf.Max(cfg.Wetness, currentWetness) : 0f)
         };
     }
 
@@ -653,12 +1055,24 @@ internal sealed class LuzPostFX : MonoBehaviour
 
     public void Cleanup()
     {
+        upscaler.Clear();
         initialized = false;
+        if (rainObj) { UnityEngine.Object.Destroy(rainObj); rainObj = null; rainPS = null; }
+        if (farRainObj) { UnityEngine.Object.Destroy(farRainObj); farRainObj = null; farRainPS = null; }
+        if (mistObj) { UnityEngine.Object.Destroy(mistObj); mistObj = null; mistPS = null; }
+        if (splashObj) { UnityEngine.Object.Destroy(splashObj); splashObj = null; splashPS = null; }
+        if (rainMat) { UnityEngine.Object.Destroy(rainMat); rainMat = null; }
+        if (farRainMat) { UnityEngine.Object.Destroy(farRainMat); farRainMat = null; }
+        if (mistMat) { UnityEngine.Object.Destroy(mistMat); mistMat = null; }
+        if (splashMat) { UnityEngine.Object.Destroy(splashMat); splashMat = null; }
+        if (rainDropTex) { UnityEngine.Object.Destroy(rainDropTex); rainDropTex = null; }
+        if (mistTex) { UnityEngine.Object.Destroy(mistTex); mistTex = null; }
+        if (splashTex) { UnityEngine.Object.Destroy(splashTex); splashTex = null; }
         if (cam)
         {
             if (depthCmd != null)
             {
-                cam.RemoveCommandBuffer(CameraEvent.AfterDepthNormalsTexture, depthCmd);
+                cam.RemoveCommandBuffer(CameraEvent.BeforeImageEffectsOpaque, depthCmd);
                 depthCmd.Dispose();
                 depthCmd = null;
             }

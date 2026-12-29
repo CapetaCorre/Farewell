@@ -254,11 +254,7 @@ internal sealed class PhotoReplayManager
 
     public static bool IsSoloMatch()
     {
-        var players = gvkModAPI.AllPlayerCharacter;
-        if (players != null && players.Count > 1) return false;
-        if (PhotonNetwork.inRoom && !PhotonNetwork.offlineMode && PhotonNetwork.room != null && PhotonNetwork.room.playerCount > 1)
-            return false;
-        return true;
+        return GameBridge.IsSoloMatchFast();
     }
 
     // Chamado no Update() do Luz.cs
@@ -390,8 +386,18 @@ internal sealed class PhotoReplayManager
             ExecuteImmediateRenderCapture(gameCam, skins);
         }
 
-        UpdateLiveTrailHistories();
-        RecordCurrentFrame(local);
+        // Mantem as fitas de esquiva independentes; suspende o historico de 5s e varredura global de particulas em partida online/indisponivel
+        if (GameBridge.IsSoloMatchFast())
+        {
+            UpdateLiveTrailHistories();
+            RecordCurrentFrame(local);
+        }
+        else if (ringCount > 0 || nearbyParticleSystems.Count > 0)
+        {
+            ringHead = 0;
+            ringCount = 0;
+            nearbyParticleSystems.Clear();
+        }
         UpdateDodgeTrail(local);
     }
 
@@ -1325,7 +1331,7 @@ internal sealed class PhotoReplayManager
         savedCamRot = gameCam.transform.rotation;
         savedCamFov = gameCam.fieldOfView;
 
-        var gm = gvkModAPI.GameManager;
+        var gm = GameBridge.GameManager;
         savedRwbyCamera = gm != null ? gm.PlayerCamera : null;
         if (savedRwbyCamera != null)
         {
