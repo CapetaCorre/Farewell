@@ -2,6 +2,8 @@
 $ErrorActionPreference='Stop'
 $csc="$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe"
 $managed=Join-Path $Game 'rwby-ge_Data\Managed'
+if(!(Test-Path $csc)) { throw "csc.exe nao encontrado em: $csc (requer .NET Framework 4.x)" }
+if(!(Test-Path (Join-Path $managed 'UnityEngine.dll'))) { throw "Pasta do jogo invalida: $Game (use -Game 'C:\caminho\RWBY_GE')" }
 $coreDeps=Join-Path $PSScriptRoot 'deps\Core'
 $harmonyDll=Join-Path $coreDeps '0Harmony.dll'
 if(!(Test-Path $harmonyDll)) {
@@ -17,6 +19,10 @@ $arguments=($refs | ForEach-Object { '/r:'+(Join-Path $managed "$_.dll") }) + @(
 $cleanAsm=Join-Path $Game 'backup\Managed\Assembly-CSharp.dll'
 if(Test-Path "$PSScriptRoot\backup\Managed\Assembly-CSharp.dll") { $cleanAsm="$PSScriptRoot\backup\Managed\Assembly-CSharp.dll" }
 if(Test-Path $cleanAsm) { $arguments=$arguments -replace [regex]::Escape((Join-Path $managed 'Assembly-CSharp.dll')),$cleanAsm }
+$refAsm=Join-Path $managed 'Assembly-CSharp.dll'
+if(Test-Path $cleanAsm) { $refAsm=$cleanAsm }
+if(!(Test-Path $refAsm)) { throw "Assembly-CSharp.dll de referencia nao encontrado em: $refAsm" }
+Write-Host "Referencia Assembly-CSharp: $refAsm"
 
 # 1. Compila FarewellBootstrap.dll (Entrypoint Doorstop 4.x em Farewell\Core\, sem depender de UnityEngine!)
 $bootSrc=Join-Path $PSScriptRoot 'loader\FarewellBootstrap.cs'
