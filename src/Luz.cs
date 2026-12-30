@@ -188,6 +188,7 @@ public sealed class Farewell : MonoBehaviour
 
         Debug.Log("[Luz] " + BuildId + " ativo " + Screen.width + "x" + Screen.height + " " + SystemInfo.graphicsDeviceVersion);
         SyncModuleStatesFromLoader();
+        if (s_graphicsEnabled && cfg.VisualEnabled) ShaderBridge.Prewarm(Visual.HlslPath);
         FarewellLoaderBridge.TryRegisterModuleListener(OnModuleToggled);
         NativeModConfigPanels.RegisterAll();
         TryApplyHarmonyPatches();
@@ -217,7 +218,9 @@ public sealed class Farewell : MonoBehaviour
                 menu.Open = false;
                 overlayInput.Release();
                 if (photo.IsPhotoModeActive) photo.Dispose();
+                randomizer.StopAndRestoreChaos();
                 skins.Restore();
+                RestoreAllRemoteSkins();
                 accessories.Dispose();
             }
         }
@@ -262,22 +265,49 @@ public sealed class Farewell : MonoBehaviour
         {
             if (m_harmony == null)
                 m_harmony = new Harmony("farewell.core.runtime");
-            InputGatePatches.Apply(m_harmony);
-            NativeGraphicsMenu.Apply(m_harmony);
-            UpgradeGuard.Apply(m_harmony);
-            HordaSolo.Apply(m_harmony);
-            DuplaLocal.Apply(m_harmony);
-            GrimmLab.Apply(m_harmony);
-            Missoes.Apply(m_harmony);
-            FirstPerson.Apply(m_harmony);
-            GrimmLab.LuzBehaviourNotify = Notify;
-            LithiumPatches.Enabled = s_graphicsEnabled && cfg.EnableLithiumPatches;
-            LithiumPatches.Apply(m_harmony);
         }
         catch (Exception ex)
         {
-            Debug.LogWarning("[Luz] Falha ao aplicar patches Harmony: " + ex);
+            Debug.LogWarning("[Luz] Harmony indisponivel: " + ex);
+            return;
         }
+        GrimmLab.LuzBehaviourNotify = Notify;
+        LithiumPatches.Enabled = s_graphicsEnabled && cfg.EnableLithiumPatches;
+        // Cada grupo por si: antes, o primeiro que falhasse deixava todos os seguintes sem aplicar.
+        ApplyPatchGroup("menu e controles", InputGatePatches.Apply);
+        ApplyPatchGroup("menu de graficos", NativeGraphicsMenu.Apply);
+        ApplyPatchGroup("melhorias", UpgradeGuard.Apply);
+        ApplyPatchGroup("horda solo", HordaSolo.Apply);
+        ApplyPatchGroup("dupla local", DuplaLocal.Apply);
+        ApplyPatchGroup("laboratorio Grimm", GrimmLab.Apply);
+        ApplyPatchGroup("missoes", Missoes.Apply);
+        ApplyPatchGroup("primeira pessoa", FirstPerson.Apply);
+        ApplyPatchGroup("desempenho", LithiumPatches.Apply);
+    }
+
+    delegate void PatchGroup(Harmony harmony);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void ApplyPatchGroup(string name, PatchGroup apply)
+    {
+        try { apply(m_harmony); }
+        catch (Exception ex) { Debug.LogWarning("[Luz] Falha ao aplicar patches (" + name + "): " + ex); }
+    }
+
+    // Um modulo com erro nao pode derrubar os que vem depois dele no quadro, nem encher o log (cada erro
+    // gravado com a pilha inteira, 60 vezes por segundo, por si so ja travava o jogo).
+    sealed class Fault { public int Count; public float NextLog; }
+    readonly Dictionary<string, Fault> faults = new Dictionary<string, Fault>();
+
+    void Report(string module, Exception ex)
+    {
+        Fault f;
+        if (!faults.TryGetValue(module, out f)) faults[module] = f = new Fault();
+        f.Count++;
+        float now = Time.realtimeSinceStartup;
+        if (now < f.NextLog) return;
+        f.NextLog = now + (f.Count < 4 ? 2f : 60f);
+        Debug.LogWarning("[Farewell] Erro em " + module + " (" + f.Count + "x). O resto do mod continua. " + ex);
     }
 
     void Notify(string message)
@@ -311,17 +341,23 @@ public sealed class Farewell : MonoBehaviour
         photo.DodgeTrailDuration = cfg.DodgeTrailDuration;
     }
 
-    void OnApplicationQuit() { DuplaLocal.Shutdown(); }
+    void OnApplicationQuit()
+    {
+        ShaderBridge.StopPrewarm();
+        DuplaLocal.Shutdown();
+    }
 
     void Update()
     {
         try { UpdateCore(); }
+        catch (Exception ex) { Report("Update", ex); }
         finally { SyncMenuInputLock(); }
     }
 
     void LateUpdate()
     {
         try { LateUpdateCore(); }
+        catch (Exception ex) { Report("LateUpdate", ex); }
         finally { SyncMenuInputLock(); }
     }
 
@@ -329,15 +365,28 @@ public sealed class Farewell : MonoBehaviour
     {
         if (s_coopEnabled)
         {
-            dualSense.Update();
-            dualSense.UpdateGameplay(local, cfg);
+            try
+            {
+                dualSense.Update();
+                dualSense.UpdateGameplay(local, cfg);
+            }
+            catch (Exception ex) { Report("DualSense", ex); }
         }
-        if (s_graphicsEnabled && cfg.VisualEnabled) visual.TickSun(cfg);
-        HordaSolo.Tick(s_soloEnabled);
-        DuplaLocal.Tick(s_coopEnabled);
-        GrimmLab.Tick(s_soloEnabled, menu.Open || photo.IsPhotoModeActive);
-        Missoes.Tick(s_soloEnabled);
-        FirstPerson.Tick(!s_soloEnabled || photo.IsPhotoModeActive);
+        if (s_graphicsEnabled && cfg.VisualEnabled)
+        {
+            try { visual.TickSun(cfg); }
+            catch (Exception ex) { Report("luz do dia", ex); }
+        }
+        try { HordaSolo.Tick(s_soloEnabled); }
+        catch (Exception ex) { Report("horda solo", ex); }
+        try { DuplaLocal.Tick(s_coopEnabled); }
+        catch (Exception ex) { Report("dupla local", ex); }
+        try { GrimmLab.Tick(s_soloEnabled, menu.Open || photo.IsPhotoModeActive); }
+        catch (Exception ex) { Report("laboratorio Grimm", ex); }
+        try { Missoes.Tick(s_soloEnabled); }
+        catch (Exception ex) { Report("missoes", ex); }
+        try { FirstPerson.Tick(!s_soloEnabled || photo.IsPhotoModeActive); }
+        catch (Exception ex) { Report("primeira pessoa", ex); }
 
         ApplicationManager app = ApplicationManager.Instance;
         GameState curState = app != null ? app.State : null;
@@ -377,11 +426,17 @@ public sealed class Farewell : MonoBehaviour
             menu.Open = false;
 
         if (s_skinsEnabled)
-            photo.HandleInput(local, cameraInGame, skins, menu.Open || nativeUiOpen);
+        {
+            try { photo.HandleInput(local, cameraInGame, skins, menu.Open || nativeUiOpen); }
+            catch (Exception ex) { Report("modo foto", ex); }
+        }
         SyncMenuInputLock();
         ping.MenuOrPhotoOpen = menu.Open || photo.IsPhotoModeActive || nativeUiOpen;
         if (s_coopEnabled)
-            ping.UpdateInput(cameraInGame, local, cfg.PingKey, cfg.PingConfirmKey, cfg.PingControllerButton);
+        {
+            try { ping.UpdateInput(cameraInGame, local, cfg.PingKey, cfg.PingConfirmKey, cfg.PingControllerButton); }
+            catch (Exception ex) { Report("marcadores", ex); }
+        }
 
         if (photo.IsPhotoModeActive) return;
 
@@ -494,7 +549,8 @@ public sealed class Farewell : MonoBehaviour
             if (nowBench >= nextBenchVasSample || nowBench >= recordingUntil)
             {
                 nextBenchVasSample = nowBench + 0.5f;
-                VasGuard.VasSnapshot sv = VasGuard.Sample();
+                // Percorrer a memoria inteira no meio do teste derrubava o proprio 1% low que ele mede.
+                VasGuard.VasSnapshot sv = nowBench >= recordingUntil ? VasGuard.Sample() : VasGuard.SampleUsage();
                 if (sv.UsedVirtualMB > benchPeakVas) benchPeakVas = sv.UsedVirtualMB;
                 if (sv.LargestFreeBlockMB > 0f && (benchMinFreeBlock <= 0f || sv.LargestFreeBlockMB < benchMinFreeBlock))
                     benchMinFreeBlock = sv.LargestFreeBlockMB;
@@ -576,130 +632,188 @@ public sealed class Farewell : MonoBehaviour
         if (Time.realtimeSinceStartup >= next)
         {
             next = Time.realtimeSinceStartup + .25f;
-            int activeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetHashCode();
-            if (s_coopEnabled && cfg.Ps5Icons && activeScene != lastIconScene)
-            {
-                lastIconScene = activeScene;
-                icons.Scan();
-            }
-            vasGuard.Tick(Time.realtimeSinceStartup,
-                () =>
-                {
-                    SkinManager.TrimPrewarmCacheForMemoryPressure(cfg.ActiveSkin, 3);
-                    photo.TrimForMemoryPressure();
-                },
-                () =>
-                {
-                    SkinManager.TrimPrewarmCacheForMemoryPressure(cfg.ActiveSkin, 1);
-                    visual.TrimTexturesForMemoryPressure();
-                    photo.TrimForMemoryPressure();
-                });
-            LithiumPatches.Enabled = s_graphicsEnabled && cfg.EnableLithiumPatches;
-            photonModSync.Update(s_coopEnabled && cfg.DuoOnline);
-            var manager = GameBridge.GameManager;
-            local = manager ? manager.LocalPlayer : null;
-            cameraInGame = local && manager.PlayerCamera ? manager.PlayerCamera.Camera : null;
-            if (local && cameraInGame)
-            {
-                var players = GameBridge.GetAllPlayers();
-                if (s_graphicsEnabled && cfg.VisualEnabled) visual.Apply(cameraInGame, players, cfg);
-                else if (visual.HasActiveGlass) visual.Restore();
-
-                if (s_skinsEnabled)
-                {
-                    skins.HideOriginalWeapon = cfg.SkinHideWeapon;
-                    skins.HideModWeapon = cfg.SkinHideModWeapon;
-                    skins.UsePerCharacterSelection = cfg.SkinPerCharacter;
-                    skins.FilterCharacter = cfg.SkinFilter;
-                    skins.CrossfadeDuration = cfg.RandomizerFadeSec;
-                    if (cfg.SkinRandomPerMatch && !cfg.RandomizerEnabled)
-                    {
-                        int pid = local.GetInstanceID();
-                        if (pid != lastRandomSkinPlayerId)
-                        {
-                            lastRandomSkinPlayerId = pid;
-                            string picked = skins.PickRandomCompatibleSkin(local, cfg.ActiveSkin);
-                            if (!string.IsNullOrEmpty(picked))
-                            {
-                                cfg.SkinEnabled = true;
-                                cfg.ActiveSkin = picked;
-                                skins.ForceReload();
-                                Notify("Skin sorteada: " + picked);
-                            }
-                        }
-                    }
-                    skins.Apply(local, cfg);
-                    randomizer.ThemeFilter = cfg.RandomizerThemeFilter;
-                    randomizer.UseChallengeSeed = cfg.RandomizerUseChallengeSeed;
-                    if (cfg.RandomizerUseChallengeSeed && !string.IsNullOrEmpty(randomizer.ChallengeCode))
-                        cfg.RandomizerChallengeCode = randomizer.ChallengeCode;
-                    randomizer.Update(local, players, cfg, skins, skinSync, photo.IsPhotoModeActive);
-                }
-
-                if (s_coopEnabled)
-                {
-                    duo.Update(local, players, skins, skinSync);
-                    ping.SyncPartner(local, players);
-                    skinSync.SetSharing(cfg.DuoOnline && cfg.DuoShareSkin);
-                    skinSync.Update(local, players, cfg, skins);
-                }
-
-                var remotes = skinSync.ActiveRemotes;
-                for (int i = 0; i < remoteSkins.Length; i++)
-                {
-                    if (s_skinsEnabled && s_coopEnabled && cfg.DuoOnline && cfg.DuoShareSkin && i < remotes.Count && remotes[i].Player && remotes[i].HasSkin)
-                    {
-                        if (remoteSkins[i] == null)
-                        {
-                            remoteSkins[i] = new SkinManager();
-                            remoteSkins[i].InitializeShared(skins);
-                            remoteSkinCfgs[i] = new LuzConfig();
-                        }
-                        var r = remotes[i];
-                        var rCfg = remoteSkinCfgs[i];
-                        rCfg.SkinEnabled = true;
-                        rCfg.ActiveSkin = r.SkinId;
-                        rCfg.SkinHideWeapon = r.HideWeapon;
-                        rCfg.SkinPerCharacter = false;
-                        remoteSkins[i].HideOriginalWeapon = r.HideWeapon;
-                        remoteSkins[i].UsePerCharacterSelection = false;
-                        remoteSkins[i].CrossfadeDuration = cfg.RandomizerFadeSec;
-                        remoteSkins[i].Apply(r.Player, rCfg);
-                    }
-                    else if (remoteSkins[i] != null && (remoteSkins[i].IsApplied || remoteSkins[i].IsCrossfading))
-                    {
-                        remoteSkins[i].Restore();
-                    }
-                }
-            }
-            else
-            {
-                lastRandomSkinPlayerId = 0;
-                visual.Restore();
-                RestoreAllRemoteSkins();
-                randomizer.StopAndRestoreChaos();
-                duo.Clear();
-                ping.Clear();
-                skinSync.ClearAllRemotes();
-            }
+            SlowTick();
         }
-        if (s_coopEnabled && cfg.Ps5Icons) icons.Refresh();
+        if (s_coopEnabled && cfg.Ps5Icons)
+        {
+            try { icons.Refresh(); }
+            catch (Exception ex) { Report("icones", ex); }
+        }
         if (s_skinsEnabled)
         {
-            themes.AuraTransformMasterEnabled = cfg.AuraTransformEnabled;
-            themes.AuraTransformIntensity = cfg.AuraTransformIntensity;
-            themes.Tick(cfg.SkinEnabled ? skins.AppliedSkin : "", local, false, false);
-            skins.Tick();
-            for (int i = 0; i < remoteSkins.Length; i++)
-                if (remoteSkins[i] != null) remoteSkins[i].Tick();
-            randomizer.TickChaosManagers();
-            accessories.Tick(local, skins);
+            try
+            {
+                themes.AuraTransformMasterEnabled = cfg.AuraTransformEnabled;
+                themes.AuraTransformIntensity = cfg.AuraTransformIntensity;
+                themes.Tick(cfg.SkinEnabled ? skins.AppliedSkin : "", local, false, false);
+            }
+            catch (Exception ex) { Report("temas", ex); }
+            TickSkinManager(skins, "skin");
+            for (int i = 0; i < remoteSkins.Length; i++) TickSkinManager(remoteSkins[i], "skin de parceiro");
+            try { randomizer.TickChaosManagers(); }
+            catch (Exception ex) { Report("sorteio", ex); }
+            try { accessories.Tick(local, skins); }
+            catch (Exception ex) { Report("acessorios", ex); }
         }
-        if (s_graphicsEnabled) engineGfx.Tick(cfg, cameraInGame, photo.IsPhotoModeActive);
-        if (s_soloEnabled) extras.Tick(cfg, local, cameraInGame, photo.IsPhotoModeActive, menu.Open);
-        if (s_skinsEnabled) photo.LateTick(local, cameraInGame, skins);
+        if (s_graphicsEnabled)
+        {
+            try { engineGfx.Tick(cfg, cameraInGame, photo.IsPhotoModeActive); }
+            catch (Exception ex) { Report("graficos", ex); }
+        }
+        if (s_soloEnabled)
+        {
+            try { extras.Tick(cfg, local, cameraInGame, photo.IsPhotoModeActive, menu.Open); }
+            catch (Exception ex) { Report("extras solo", ex); }
+        }
+        if (s_skinsEnabled)
+        {
+            try { photo.LateTick(local, cameraInGame, skins); }
+            catch (Exception ex) { Report("modo foto e replay", ex); }
+        }
         SyncMenuInputLock();
         if (s_graphicsEnabled) visual.SetPhotoFilter(photo.IsPhotoModeActive ? photo.ActivePhotoFilter : 0, photo.ActiveAuraColor);
+    }
+
+    void TickSkinManager(SkinManager manager, string name)
+    {
+        if (manager == null) return;
+        try { manager.Tick(); }
+        catch (Exception ex) { Report(name, ex); }
+    }
+
+    VasGuard.TrimAction trimWarn, trimCritical;
+
+    void TrimForMemory(bool critical)
+    {
+        SkinManager.TrimPrewarmCacheForMemoryPressure(cfg.ActiveSkin, critical ? 1 : 3);
+        if (critical) visual.TrimTexturesForMemoryPressure();
+        photo.TrimForMemoryPressure();
+    }
+
+    // Quatro vezes por segundo: acha o jogador e atualiza o que nao precisa de todo quadro.
+    void SlowTick()
+    {
+        int activeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetHashCode();
+        if (s_coopEnabled && cfg.Ps5Icons && activeScene != lastIconScene)
+        {
+            lastIconScene = activeScene;
+            try { icons.Scan(); }
+            catch (Exception ex) { Report("icones", ex); }
+        }
+        if (trimWarn == null)
+        {
+            trimWarn = delegate { TrimForMemory(false); };
+            trimCritical = delegate { TrimForMemory(true); };
+        }
+        try { vasGuard.Tick(Time.realtimeSinceStartup, trimWarn, trimCritical); }
+        catch (Exception ex) { Report("memoria", ex); }
+        LithiumPatches.Enabled = s_graphicsEnabled && cfg.EnableLithiumPatches;
+        photonModSync.Update(s_coopEnabled && cfg.DuoOnline);
+        var manager = GameBridge.GameManager;
+        local = manager ? manager.LocalPlayer : null;
+        cameraInGame = local && manager.PlayerCamera ? manager.PlayerCamera.Camera : null;
+        if (!local || !cameraInGame)
+        {
+            lastRandomSkinPlayerId = 0;
+            visual.Restore();
+            RestoreAllRemoteSkins();
+            randomizer.StopAndRestoreChaos();
+            duo.Clear();
+            ping.Clear();
+            skinSync.ClearAllRemotes();
+            return;
+        }
+
+        var players = GameBridge.GetAllPlayers();
+        try
+        {
+            if (s_graphicsEnabled && cfg.VisualEnabled) visual.Apply(cameraInGame, players, cfg);
+            else if (visual.HasActiveGlass) visual.Restore();
+        }
+        catch (Exception ex) { Report("visual", ex); }
+
+        if (s_skinsEnabled)
+        {
+            try { SlowTickSkins(players); }
+            catch (Exception ex) { Report("skins", ex); }
+        }
+
+        if (s_coopEnabled)
+        {
+            try
+            {
+                duo.Update(local, players, skins, skinSync);
+                ping.SyncPartner(local, players);
+                skinSync.SetSharing(cfg.DuoOnline && cfg.DuoShareSkin);
+                skinSync.Update(local, players, cfg, skins);
+            }
+            catch (Exception ex) { Report("dupla", ex); }
+        }
+
+        for (int i = 0; i < remoteSkins.Length; i++)
+        {
+            try { SlowTickRemoteSkin(i); }
+            catch (Exception ex) { Report("skin de parceiro", ex); }
+        }
+    }
+
+    void SlowTickSkins(List<PlayerCharacter> players)
+    {
+        skins.HideOriginalWeapon = cfg.SkinHideWeapon;
+        skins.HideModWeapon = cfg.SkinHideModWeapon;
+        skins.UsePerCharacterSelection = cfg.SkinPerCharacter;
+        skins.FilterCharacter = cfg.SkinFilter;
+        skins.CrossfadeDuration = cfg.RandomizerFadeSec;
+        if (cfg.SkinRandomPerMatch && !cfg.RandomizerEnabled)
+        {
+            int pid = local.GetInstanceID();
+            if (pid != lastRandomSkinPlayerId)
+            {
+                lastRandomSkinPlayerId = pid;
+                string picked = skins.PickRandomCompatibleSkin(local, cfg.ActiveSkin);
+                if (!string.IsNullOrEmpty(picked))
+                {
+                    cfg.SkinEnabled = true;
+                    cfg.ActiveSkin = picked;
+                    skins.ForceReload();
+                    Notify("Skin sorteada: " + picked);
+                }
+            }
+        }
+        skins.Apply(local, cfg);
+        randomizer.ThemeFilter = cfg.RandomizerThemeFilter;
+        randomizer.UseChallengeSeed = cfg.RandomizerUseChallengeSeed;
+        if (cfg.RandomizerUseChallengeSeed && !string.IsNullOrEmpty(randomizer.ChallengeCode))
+            cfg.RandomizerChallengeCode = randomizer.ChallengeCode;
+        randomizer.Update(local, players, cfg, skins, skinSync, photo.IsPhotoModeActive);
+    }
+
+    void SlowTickRemoteSkin(int i)
+    {
+        var remotes = skinSync.ActiveRemotes;
+        if (s_skinsEnabled && s_coopEnabled && cfg.DuoOnline && cfg.DuoShareSkin && i < remotes.Count && remotes[i].Player && remotes[i].HasSkin)
+        {
+            if (remoteSkins[i] == null)
+            {
+                remoteSkins[i] = new SkinManager();
+                remoteSkins[i].InitializeShared(skins);
+                remoteSkinCfgs[i] = new LuzConfig();
+            }
+            var r = remotes[i];
+            var rCfg = remoteSkinCfgs[i];
+            rCfg.SkinEnabled = true;
+            rCfg.ActiveSkin = r.SkinId;
+            rCfg.SkinHideWeapon = r.HideWeapon;
+            rCfg.SkinPerCharacter = false;
+            remoteSkins[i].HideOriginalWeapon = r.HideWeapon;
+            remoteSkins[i].UsePerCharacterSelection = false;
+            remoteSkins[i].CrossfadeDuration = cfg.RandomizerFadeSec;
+            remoteSkins[i].Apply(r.Player, rCfg);
+        }
+        else if (remoteSkins[i] != null && (remoteSkins[i].IsApplied || remoteSkins[i].IsCrossfading))
+        {
+            remoteSkins[i].Restore();
+        }
     }
 
     void OnGUI()
@@ -789,35 +903,37 @@ public sealed class Farewell : MonoBehaviour
         if (Event.current.type != EventType.Repaint) return;
         if (noticeUntil > Time.realtimeSinceStartup)
             Duo.Label(new Vector2(Screen.width / 2, 80), notice, Color.white);
-        if (!photo.IsPhotoModeActive || !photo.HideHudInPhotoMode)
+        if (photo.IsPhotoModeActive && photo.HideHudInPhotoMode) return;
+        if (s_coopEnabled && preview) { duo.DrawPreview(); return; }
+        if (!local || !cameraInGame) return;
+        if (s_soloEnabled)
         {
-            if (s_coopEnabled && preview) duo.DrawPreview();
-            else if (local && cameraInGame)
+            try
             {
-                if (s_soloEnabled)
-                {
-                    extras.DrawOverlay(cfg, cameraInGame);
-                    GrimmLab.Draw(cameraInGame);
-                    Missoes.Draw();
-                }
-                if (Time.timeScale > 0 || (s_soloEnabled && extras.IsSoloPauseActive && !photo.IsPhotoModeActive))
-                {
-                    if (s_coopEnabled) duo.Draw(cameraInGame);
-                    if (s_skinsEnabled)
-                    {
-                        duo.DrawRandomizerBanner(
-                            randomizer.IsActive,
-                            randomizer.ModeLabel,
-                            randomizer.LastRolledName,
-                            cfg.RandomizerShowTimer ? randomizer.TimeRemaining : -1f,
-                            randomizer.IntervalTotal,
-                            randomizer.BannerAlpha);
-                        themes.DrawFestivalOverlay(cameraInGame, local, null);
-                    }
-                    if (s_coopEnabled) ping.Draw(cameraInGame, false);
-                }
+                extras.DrawOverlay(cfg, cameraInGame);
+                GrimmLab.Draw(cameraInGame);
+                Missoes.Draw();
             }
+            catch (Exception ex) { Report("HUD solo", ex); }
         }
+        if (Time.timeScale <= 0 && !(s_soloEnabled && extras.IsSoloPauseActive && !photo.IsPhotoModeActive)) return;
+        try
+        {
+            if (s_coopEnabled) duo.Draw(cameraInGame);
+            if (s_skinsEnabled)
+            {
+                duo.DrawRandomizerBanner(
+                    randomizer.IsActive,
+                    randomizer.ModeLabel,
+                    randomizer.LastRolledName,
+                    cfg.RandomizerShowTimer ? randomizer.TimeRemaining : -1f,
+                    randomizer.IntervalTotal,
+                    randomizer.BannerAlpha);
+                themes.DrawFestivalOverlay(cameraInGame, local, null);
+            }
+            if (s_coopEnabled) ping.Draw(cameraInGame, false);
+        }
+        catch (Exception ex) { Report("HUD da dupla", ex); }
     }
 
     void SyncMenuInputLock()
@@ -851,30 +967,37 @@ public sealed class Farewell : MonoBehaviour
             appliedVSync = -1;
             vsyncBackedUp = false;
         }
-        overlayInput.Release();
-        menu.ReleaseMirror();
-        menu.ReleaseLogos();
-        engineGfx.RestoreOriginalGraphics(null, cameraInGame);
-        extras.Dispose();
-        accessories.Dispose();
-        visual.Restore();
-        photo.Dispose();
-        randomizer.Dispose();
-        themes.Dispose();
-        skins.Dispose();
-        for (int i = 0; i < remoteSkins.Length; i++)
-            if (remoteSkins[i] != null) remoteSkins[i].Dispose();
-        SkinManager.ClearGlobalPrewarmCache();
-        icons.Restore();
-        duo.Dispose();
-        ping.Dispose();
-        skinSync.Dispose();
-        dualSense.Dispose();
-        FirstPerson.Leave();
-        GrimmLab.Shutdown();
-        Missoes.Reset();
-        DuplaLocal.Shutdown();
+        ShaderBridge.StopPrewarm();
+        // Um passo que falhe na saida nao pode impedir os outros de devolver o jogo ao normal.
+        Shut("menu", delegate { overlayInput.Release(); menu.ReleaseMirror(); menu.ReleaseLogos(); });
+        Shut("graficos", delegate { engineGfx.RestoreOriginalGraphics(null, cameraInGame); });
+        Shut("extras", extras.Dispose);
+        Shut("acessorios", accessories.Dispose);
+        Shut("visual", visual.Restore);
+        Shut("modo foto", photo.Dispose);
+        Shut("sorteio", randomizer.Dispose);
+        Shut("temas", themes.Dispose);
+        Shut("skins", skins.Dispose);
+        Shut("skins de parceiros", delegate
+        {
+            for (int i = 0; i < remoteSkins.Length; i++)
+                if (remoteSkins[i] != null) remoteSkins[i].Dispose();
+        });
+        Shut("cache de skins", SkinManager.ClearGlobalPrewarmCache);
+        Shut("icones", icons.Restore);
+        Shut("dupla", delegate { duo.Dispose(); ping.Dispose(); skinSync.Dispose(); });
+        Shut("DualSense", dualSense.Dispose);
+        Shut("solo", delegate { FirstPerson.Leave(); GrimmLab.Shutdown(); Missoes.Reset(); });
+        Shut("dupla local", DuplaLocal.Shutdown);
         Debug.Log("[Luz] parado");
+    }
+
+    delegate void Step();
+
+    static void Shut(string name, Step step)
+    {
+        try { step(); }
+        catch (Exception ex) { Debug.LogWarning("[Luz] Ao encerrar " + name + ": " + ex.Message); }
     }
 }
 

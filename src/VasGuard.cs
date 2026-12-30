@@ -55,9 +55,18 @@ internal sealed class VasGuard
     float nextWarnTime;
     float nextCriticalTime;
 
+    // Percorrer os ~10 mil blocos de uma vez travava o quadro por varios ms a cada 2 s. Agora anda um
+    // pedaco por chamada (4 por segundo) e usa o maior bloco livre da ultima volta completa.
+    const int RegionsPerStep = 1500;
+    const ulong FirstAddress = 0x10000UL, LastAddress = 0xFFFF0000UL;
+    static readonly IntPtr mbiLength = new IntPtr(Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION)));
+    ulong walkAddress = FirstAddress, walkLargest;
+    float largestFreeMB;
+
     public VasSnapshot Last { get; private set; }
 
-    public static VasSnapshot Sample()
+    // Uso total, sem percorrer a memoria: uma chamada so.
+    public static VasSnapshot SampleUsage()
     {
         VasSnapshot snap = new VasSnapshot();
         snap.Is64Bit = (IntPtr.Size == 8);
@@ -75,57 +84,66 @@ internal sealed class VasGuard
         }
         catch { }
 
-        if (snap.Is64Bit)
-        {
-            snap.LargestFreeBlockMB = snap.AvailVirtualMB;
-            return snap;
-        }
+        if (snap.Is64Bit) snap.LargestFreeBlockMB = snap.AvailVirtualMB;
+        return snap;
+    }
 
+    // Leitura completa na hora. Custa varios ms: so fora da partida ou nas pontas do teste F8.
+    public static VasSnapshot Sample()
+    {
+        VasSnapshot snap = SampleUsage();
+        if (snap.Is64Bit) return snap;
         try
         {
-            ulong addr = 0x10000UL;
-            ulong maxAddr = 0xFFFF0000UL;
-            ulong largestFree = 0UL;
-            int mbiSize = Marshal.SizeOf(typeof(MEMORY_BASIC_INFORMATION));
-            IntPtr mbiLen = new IntPtr(mbiSize);
-            int iter = 0;
-
-            while (addr < maxAddr && iter < 32768)
-            {
-                iter++;
-                MEMORY_BASIC_INFORMATION mbi;
-                IntPtr ret = VirtualQuery(new IntPtr(unchecked((int)addr)), out mbi, mbiLen);
-                if (ret == IntPtr.Zero) break;
-
-                ulong regionSize = (ulong)(uint)mbi.RegionSize.ToInt32();
-                if (regionSize == 0UL) break;
-
-                if (mbi.State == MEM_FREE && regionSize > largestFree)
-                    largestFree = regionSize;
-
-                ulong nextAddr = addr + regionSize;
-                if (nextAddr <= addr) break;
-                addr = nextAddr;
-            }
-
-            snap.LargestFreeBlockMB = largestFree * InvMB;
+            ulong address = FirstAddress, largest = 0UL;
+            Walk(ref address, ref largest, 32768);
+            snap.LargestFreeBlockMB = largest * InvMB;
         }
         catch
         {
             snap.LargestFreeBlockMB = snap.AvailVirtualMB;
         }
-
         return snap;
+    }
+
+    // Verdadeiro quando chegou ao fim da memoria.
+    static bool Walk(ref ulong address, ref ulong largest, int regions)
+    {
+        for (int i = 0; i < regions; i++)
+        {
+            if (address >= LastAddress) return true;
+            MEMORY_BASIC_INFORMATION mbi;
+            if (VirtualQuery(new IntPtr(unchecked((int)address)), out mbi, mbiLength) == IntPtr.Zero) return true;
+            ulong size = (ulong)(uint)mbi.RegionSize.ToInt32();
+            if (size == 0UL) return true;
+            if (mbi.State == MEM_FREE && size > largest) largest = size;
+            address += size;
+        }
+        return address >= LastAddress;
+    }
+
+    void StepWalk()
+    {
+        try
+        {
+            if (!Walk(ref walkAddress, ref walkLargest, RegionsPerStep)) return;
+            if (walkLargest > 0UL) largestFreeMB = walkLargest * InvMB;
+        }
+        catch { largestFreeMB = 0f; }
+        walkAddress = FirstAddress;
+        walkLargest = 0UL;
     }
 
     public delegate void TrimAction();
 
     public void Tick(float now, TrimAction trimWarn, TrimAction trimCritical)
     {
+        if (IntPtr.Size == 4) StepWalk();
         if (now < nextSampleTime) return;
         nextSampleTime = now + 2.0f;
 
-        VasSnapshot snap = Sample();
+        VasSnapshot snap = SampleUsage();
+        if (!snap.Is64Bit) snap.LargestFreeBlockMB = largestFreeMB; // 0 = primeira volta ainda em andamento
         Last = snap;
 
         if (snap.Is64Bit) return;

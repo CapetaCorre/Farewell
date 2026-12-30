@@ -8,7 +8,8 @@ using UnityEngine;
 internal sealed class DualSenseManager
 {
     readonly List<DualSenseDevice> devices = new List<DualSenseDevice>();
-    float nextScan;
+    float nextScan, scanUntil;
+    int lastHidCount = -1;
 
     // So o controle deste jogador recebe vibracao, luz e gatilhos; o outro e da segunda copia do jogo.
     DualSenseDevice Mine
@@ -31,7 +32,8 @@ internal sealed class DualSenseManager
         if (Time.realtimeSinceStartup < nextScan) return;
         nextScan = Time.realtimeSinceStartup + 2f;
         ApplicationManager app = ApplicationManager.Instance;
-        if (devices.Count == 0 || app == null || !(app.State is GameState_Main))
+        bool inMatch = app != null && app.State is GameState_Main;
+        if (!inMatch || (devices.Count == 0 && NewHardware()))
         {
             DualSenseHid hid;
             while ((hid = DualSenseHid.TryOpen(IsOpen)) != null)
@@ -43,6 +45,20 @@ internal sealed class DualSenseManager
             }
         }
         if (devices.Count > 0) DetachDuplicateUnityDevices();
+    }
+
+    // Listar os HID do Windows custa alguns ms no thread do jogo. Durante a partida quem nao tem DualSense
+    // pagava isso a cada 2 s; agora so quando algo foi ligado ou desligado (e por 10 s, ate o driver subir).
+    bool NewHardware()
+    {
+        int count = DualSenseHid.RawDeviceCount();
+        if (count < 0) return true;
+        if (count != lastHidCount)
+        {
+            lastHidCount = count;
+            scanUntil = Time.realtimeSinceStartup + 10f;
+        }
+        return Time.realtimeSinceStartup < scanUntil;
     }
 
     bool IsOpen(string path)
@@ -566,17 +582,23 @@ internal sealed class DualSenseHid : IDisposable
 
     void WriteLoop()
     {
-        while (running)
+        while (true)
         {
-            try { writeSignal.WaitOne(100); } catch { break; }
-            if (!running || handle == INVALID_HANDLE_VALUE) break;
+            // Ao desligar ainda envia o ultimo relatorio: e o que solta os gatilhos e apaga a vibracao.
+            bool last = !running;
+            if (!last) try { writeSignal.WaitOne(100); } catch { break; }
+            if (handle == INVALID_HANDLE_VALUE) break;
             byte[] report = null;
             lock (writeLock)
             {
                 report = pendingReport;
                 pendingReport = null;
             }
-            if (report == null) continue;
+            if (report == null)
+            {
+                if (last) break;
+                continue;
+            }
             try
             {
                 uint written;
@@ -617,12 +639,43 @@ internal sealed class DualSenseHid : IDisposable
         disposed = true;
         running = false;
         try { writeSignal.Set(); } catch { }
-        if (handle != INVALID_HANDLE_VALUE)
+        // O CloseHandle espera a leitura em andamento terminar. Com o controle dormindo ela nao termina
+        // nunca, e o jogo travava ao fechar: primeiro os threads saem, depois o handle fecha.
+        bool written = Join(writeThread, 250);
+        bool read = Join(readThread, 60);
+        if (!read || !written)
         {
-            CloseHandle(handle);
+            try { CancelIoEx(handle, IntPtr.Zero); } catch (EntryPointNotFoundException) { }
+            read = Join(readThread, 200);
+            written = Join(writeThread, 100);
         }
+        if (!read || !written)
+        {
+            Debug.LogWarning("[Luz] DualSense nao respondeu ao desligar.");
+            return; // melhor deixar o handle para o Windows fechar do que travar a saida
+        }
+        if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle);
         try { writeSignal.Close(); } catch { }
     }
+
+    static bool Join(Thread t, int ms)
+    {
+        return t == null || !t.IsAlive || t.Join(ms);
+    }
+
+    // Quantos dispositivos de entrada o Windows ve. Chamada barata, serve para saber se algo mudou.
+    public static int RawDeviceCount()
+    {
+        try
+        {
+            uint count = 0;
+            return GetRawInputDeviceList(IntPtr.Zero, ref count, (uint)(IntPtr.Size == 8 ? 16 : 8)) == uint.MaxValue ? -1 : (int)count;
+        }
+        catch { return -1; }
+    }
+
+    // Aparelhos da Sony que nao sao DualSense: nao precisa abrir de novo a cada busca.
+    static readonly HashSet<string> notDualSense = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     public static DualSenseHid TryOpen(Predicate<string> skip)
     {
@@ -651,7 +704,10 @@ internal sealed class DualSenseHid : IDisposable
 
                     IntPtr pathPtr = new IntPtr(detailBuf.ToInt64() + 4);
                     string path = Marshal.PtrToStringAuto(pathPtr);
-                    if (string.IsNullOrEmpty(path) || (skip != null && skip(path))) continue;
+                    // O fabricante aparece no caminho (USB vid_054c, Bluetooth vid&0002054c). Sem este filtro
+                    // todo teclado, mouse e controle do PC era aberto em cada busca.
+                    if (string.IsNullOrEmpty(path) || path.IndexOf("054c", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    if (notDualSense.Contains(path) || (skip != null && skip(path))) continue;
 
                     IntPtr h = CreateFile(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
                     if (h == INVALID_HANDLE_VALUE) continue;
@@ -680,6 +736,7 @@ internal sealed class DualSenseHid : IDisposable
                         bool bt = inLen >= 78 || path.IndexOf("{00001124-0000-1000-8000-00805f9b34fb}", StringComparison.OrdinalIgnoreCase) >= 0;
                         return new DualSenseHid(path, h, inLen, outLen, bt);
                     }
+                    if (attr.VendorID == SonyVid) notDualSense.Add(path);
                     CloseHandle(h);
                 }
                 finally { Marshal.FreeHGlobal(detailBuf); }
@@ -755,6 +812,12 @@ internal sealed class DualSenseHid : IDisposable
 
     [DllImport("setupapi.dll", SetLastError = true)]
     static extern bool SetupDiDestroyDeviceInfoList(IntPtr deviceInfoSet);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern uint GetRawInputDeviceList(IntPtr list, ref uint count, uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CancelIoEx(IntPtr file, IntPtr overlapped);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     static extern IntPtr CreateFile(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);

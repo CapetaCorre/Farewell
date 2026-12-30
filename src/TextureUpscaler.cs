@@ -33,6 +33,8 @@ internal sealed class TextureUpscaler
     RenderTexture staging, target;
     ShaderBridge owner;
     string root;
+    bool halted;
+    int haltedMode, haltedBudget, haltedScene;
 
     static void Free(Texture t)
     {
@@ -62,10 +64,13 @@ internal sealed class TextureUpscaler
 
     public void TrimForMemoryPressure()
     {
-        if (used <= 0 && cache.Count == 0) return;
-        int prevMode = mode;
+        if (mode <= 0 || (used <= 0 && pending == null)) return;
+        // Fica parado ate trocar de mapa ou de opcao. Recomecar na hora enchia a memoria de novo e o
+        // ciclo limpar/refazer se repetia a cada 10 s.
+        haltedMode = mode; haltedBudget = budget; haltedScene = scene;
+        halted = true;
         Clear();
-        if (prevMode == 0) refresh = float.PositiveInfinity;
+        Debug.LogWarning("[Luz] Pouca memoria: texturas em alta desligadas ate o proximo mapa.");
     }
 
     void EnsureDdsIndex()
@@ -276,6 +281,11 @@ internal sealed class TextureUpscaler
         try
         {
             int level=UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetHashCode();
+            if(halted)
+            {
+                if(level==haltedScene && cfg.TextureUpscaleMode==haltedMode && cfg.TextureVramBudgetMB==haltedBudget) return;
+                halted=false;
+            }
             if(mode!=cfg.TextureUpscaleMode || budget!=cfg.TextureVramBudgetMB || level!=scene || generation!=bridge.TextureGeneration)
             {
                 Clear(); owner=bridge; scene=level; generation=bridge.TextureGeneration;

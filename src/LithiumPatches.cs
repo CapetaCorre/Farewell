@@ -71,14 +71,6 @@ internal static class LithiumPatches
     // FieldRefs / MethodInfos cacheados por patch
     // =========================================================================
 
-    sealed class FieldBox<T, F> where T : class
-    {
-        readonly FieldInfo m_fi;
-        public FieldBox(FieldInfo fi) { m_fi = fi; }
-        public F Get(T obj) { return (F)m_fi.GetValue(obj); }
-        public void Set(T obj, F value) { m_fi.SetValue(obj, value); }
-    }
-
     // 1. PatternAI.Update
     static FieldInfo s_fiPatternBase;
     static MethodInfo s_miPatternResetChain;
@@ -95,22 +87,16 @@ internal static class LithiumPatches
     static FieldBox<PatternAI, bool> s_frPatternAbilityInitiated;
     static FieldBox<PatternAI, bool> s_frPatternInTransition;
 
-    // 2. TargetingFilters.GetFilteredTargets (pool circular de 4 listas)
-    static readonly List<BaseEntity>[] s_targetPool = new List<BaseEntity>[4]
-    {
-        new List<BaseEntity>(32),
-        new List<BaseEntity>(32),
-        new List<BaseEntity>(32),
-        new List<BaseEntity>(32)
-    };
-    static int s_targetPoolIdx;
+    // 2. TargetingFilters.GetFilteredTargets
+    static readonly List<BaseEntity> s_targetScratch = new List<BaseEntity>(32);
+    static readonly BaseEntity[] s_noTargets = new BaseEntity[0];
 
     // 3. PlayerData.GetCharacterUpgrades (cache fixo de 8 slots sem GC/leak)
     sealed class UpgradeCacheSlot
     {
         public PlayerData Owner;
         public readonly string[] Snapshot = new string[16];
-        public readonly List<CharacterUpgrade> Result = new List<CharacterUpgrade>(16);
+        public CharacterUpgrade[] Result;
         public CharacterUpgradeDatabase LastDb;
     }
     static readonly UpgradeCacheSlot[] s_upgradeCache = new UpgradeCacheSlot[8];
@@ -121,15 +107,14 @@ internal static class LithiumPatches
     static FieldBox<DynamicBone, bool> s_frBoneDistantDisabled;
     static FieldBox<DynamicBone, Vector3> s_frBoneObjectMove;
     static FieldBox<DynamicBone, Vector3> s_frBoneObjectPrevPos;
-    static MethodInfo s_miBoneSkipUpdateParticles;
-    static MethodInfo s_miBoneResetParticlesPos;
+    static Action<DynamicBone> s_boneSkipUpdateParticles;
+    static Action<DynamicBone> s_boneResetParticlesPos;
 
     // 6. InteractIcon.Update
     static FieldBox<InteractIcon, RectTransform> s_frInteractRect;
     static FieldBox<InteractIcon, CanvasGroup> s_frInteractCanvasGroup;
     static FieldBox<InteractIcon, Text> s_frInteractInfoUi;
     static readonly Dictionary<int, Transform> s_interactRootCache = new Dictionary<int, Transform>(32);
-    static readonly Dictionary<int, string> s_interactLastText = new Dictionary<int, string>(32);
 
     // 7. GameChallengeBoss.Update
     static FieldBox<GameChallengeBoss, BossChallengeAction> s_frBossAction;
@@ -299,8 +284,8 @@ internal static class LithiumPatches
                 s_frBoneDistantDisabled = new FieldBox<DynamicBone, bool>(fiDistDis);
                 s_frBoneObjectMove = new FieldBox<DynamicBone, Vector3>(fiObjMove);
                 s_frBoneObjectPrevPos = new FieldBox<DynamicBone, Vector3>(fiObjPrev);
-                s_miBoneSkipUpdateParticles = miSkip;
-                s_miBoneResetParticlesPos = miReset;
+                s_boneSkipUpdateParticles = (Action<DynamicBone>)Delegate.CreateDelegate(typeof(Action<DynamicBone>), miSkip);
+                s_boneResetParticlesPos = (Action<DynamicBone>)Delegate.CreateDelegate(typeof(Action<DynamicBone>), miReset);
 
                 harmony.Patch(target, new HarmonyMethod(prefix), null, null, null, null);
                 AppliedCount++;
@@ -689,7 +674,8 @@ internal static class LithiumPatches
 
     // =========================================================================
     // PATCH 2: TargetingFilters.GetFilteredTargets
-    // Pool circular de 4 List<BaseEntity> eliminando state-machine iterator por chamada.
+    // Cada chamada recebe a sua propria copia. As 4 listas reaproveitadas de antes eram limpas enquanto
+    // um golpe em area ainda percorria uma delas, e os alvos restantes eram pulados.
     // =========================================================================
     static bool Prefix_TargetingFilters_GetFilteredTargets(
         BaseEntity attacker,
@@ -698,7 +684,7 @@ internal static class LithiumPatches
     {
         if (!Enabled) return true;
 
-        List<BaseEntity> list = s_targetPool[s_targetPoolIdx++ & 3];
+        List<BaseEntity> list = s_targetScratch;
         list.Clear();
 
         GameManager gm = GameManager.Instance;
@@ -719,7 +705,8 @@ internal static class LithiumPatches
             }
         }
 
-        __result = list;
+        __result = list.Count == 0 ? s_noTargets : list.ToArray();
+        list.Clear();
         return false;
     }
 
@@ -739,6 +726,7 @@ internal static class LithiumPatches
 
         CharacterUpgradeDatabase db = app.GameplayDatabase.CharacterUpgradeDatabase;
         string[] purchased = __instance.PurchasedCharacterUpgrades;
+        if (purchased != null && purchased.Length > 16) return true; // o cache so compara 16
 
         UpgradeCacheSlot slot = null;
         int emptyIdx = -1;
@@ -782,7 +770,7 @@ internal static class LithiumPatches
         if (!match)
         {
             slot.LastDb = db;
-            slot.Result.Clear();
+            var found = new List<CharacterUpgrade>(16);
             for (int i = 0; i < 16; i++)
             {
                 string cur = i < maxSlots ? purchased[i] : null;
@@ -791,9 +779,10 @@ internal static class LithiumPatches
                 {
                     CharacterUpgrade upg = db.Find(cur);
                     if (upg != null)
-                        slot.Result.Add(upg);
+                        found.Add(upg);
                 }
             }
+            slot.Result = found.ToArray(); // lista nova: quem ainda percorre a anterior nao e afetado
         }
 
         __result = slot.Result;
@@ -843,7 +832,7 @@ internal static class LithiumPatches
                 Vector3 curPos = selfTr.position;
                 s_frBoneObjectMove.Set(__instance, curPos - s_frBoneObjectPrevPos.Get(__instance));
                 s_frBoneObjectPrevPos.Set(__instance, curPos);
-                s_miBoneSkipUpdateParticles.Invoke(__instance, null);
+                s_boneSkipUpdateParticles(__instance);
                 s_frBoneObjectMove.Set(__instance, Vector3.zero);
                 if (__instance.m_DistantDisable)
                     s_frBoneDistantDisabled.Set(__instance, true);
@@ -855,7 +844,7 @@ internal static class LithiumPatches
             {
                 if (s_frBoneDistantDisabled.Get(__instance))
                 {
-                    s_miBoneResetParticlesPos.Invoke(__instance, null);
+                    s_boneResetParticlesPos(__instance);
                     s_frBoneDistantDisabled.Set(__instance, false);
                 }
                 // Evita Camera.main dentro de CheckDistance caso m_ReferenceObject esteja nulo
@@ -924,15 +913,9 @@ internal static class LithiumPatches
                 Text infoUi = s_frInteractInfoUi.Get(__instance);
                 if (infoUi != null)
                 {
+                    // Compara com o que esta na tela: outro codigo pode ter trocado o texto nesse meio tempo.
                     string newText = target.GetInfoText();
-                    string prevText;
-                    if (!s_interactLastText.TryGetValue(id, out prevText) || prevText != newText)
-                    {
-                        if (s_interactLastText.Count > 128)
-                            s_interactLastText.Clear();
-                        s_interactLastText[id] = newText;
-                        infoUi.text = newText;
-                    }
+                    if (infoUi.text != (newText ?? "")) infoUi.text = newText;
                 }
             }
 
