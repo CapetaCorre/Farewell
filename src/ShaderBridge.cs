@@ -41,9 +41,19 @@ internal sealed partial class ShaderBridge : IDisposable
     const uint D3D11_USAGE_DEFAULT = 0;
     const uint D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST = 4;
 
+    // A Unity guarda o ponteiro do callback na fila do thread de desenho. Se cada ponte tivesse o seu
+    // delegate, desligar o visual com um evento ainda na fila faria a Unity chamar memoria ja liberada.
+    // O callback e um so, fixo, e o numero do evento diz qual ponte atender (nenhuma, se ja saiu).
+    static readonly RenderEventDelegate sharedCallback = DispatchRenderEvent;
+    static readonly IntPtr sharedCallbackPtr = Marshal.GetFunctionPointerForDelegate(sharedCallback);
+    static readonly System.Collections.Generic.Dictionary<int, ShaderBridge> liveBridges = new System.Collections.Generic.Dictionary<int, ShaderBridge>();
+    static int nextEventId = 0x4657;
+
     readonly string hlslPath;
-    readonly RenderEventDelegate renderCallback;
-    readonly IntPtr callbackPtr;
+    readonly int eventId;
+    readonly bool unsupported;
+    // Dispose roda no thread principal e o evento no de desenho: um nao pode soltar o que o outro esta usando.
+    readonly object renderLock = new object();
     readonly object paramLock = new object();
     ShaderParams pendingParams;
     volatile bool reloadRequested;
@@ -108,7 +118,6 @@ internal sealed partial class ShaderBridge : IDisposable
     readonly D3D11_VIEWPORT[] vpFull = new D3D11_VIEWPORT[1];
     readonly D3D11_VIEWPORT[] vpQuarter = new D3D11_VIEWPORT[1];
 
-    public IntPtr CallbackPtr { get { return callbackPtr; } }
     public bool IsReady { get { return initialized && !failed && !disposed; } }
     public volatile int TextureGeneration;
     public volatile bool LastReloadOk = true;
@@ -116,17 +125,64 @@ internal sealed partial class ShaderBridge : IDisposable
     public ShaderBridge(string hlslPath)
     {
         this.hlslPath = hlslPath;
-        renderCallback = OnRenderEvent;
-        callbackPtr = Marshal.GetFunctionPointerForDelegate(renderCallback);
         cbufHost = Marshal.AllocHGlobal(384);
+        if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Direct3D11)
+        {
+            // Em OpenGL/D3D9 os ponteiros da Unity nao sao objetos D3D11: usa-los derrubaria o jogo.
+            unsupported = failed = true;
+            Debug.LogWarning("[Luz] Os shaders do Farewell precisam de Direct3D 11 (em uso: " + SystemInfo.graphicsDeviceType + "). Visual original mantido.");
+        }
+        lock (liveBridges)
+        {
+            eventId = nextEventId++;
+            liveBridges[eventId] = this;
+        }
+    }
+
+    static void DispatchRenderEvent(int id)
+    {
+        ShaderBridge bridge;
+        lock (liveBridges) { if (!liveBridges.TryGetValue(id, out bridge)) return; }
+        lock (bridge.renderLock) bridge.OnRenderEvent();
+    }
+
+    public void IssueRenderEvent()
+    {
+        if (disposed || failed) return;
+        GL.IssuePluginEvent(sharedCallbackPtr, eventId);
+    }
+
+    // GetNativeTexturePtr faz o thread principal esperar o de desenho esvaziar a fila. Pedir o ponteiro de
+    // cada textura em todo quadro desfazia o ganho do desenho em paralelo, entao ele fica guardado.
+    // Se a Unity trocar a textura por baixo do mesmo objeto, a revalidacao percebe e volta a pedir sempre.
+    sealed class NativeRef { public IntPtr Ptr; public int Uses, NextCheck; public bool Unstable; }
+    const int NativeRecheckFrames = 900;
+    readonly System.Collections.Generic.Dictionary<int, NativeRef> nativeRefs = new System.Collections.Generic.Dictionary<int, NativeRef>();
+
+    IntPtr NativePtr(Texture t)
+    {
+        int id = t.GetInstanceID(), frame = Time.frameCount;
+        NativeRef r;
+        if (!nativeRefs.TryGetValue(id, out r))
+        {
+            if (nativeRefs.Count >= 16) nativeRefs.Clear();
+            nativeRefs[id] = r = new NativeRef();
+        }
+        if (r.Ptr != IntPtr.Zero && !r.Unstable && r.Uses >= 3 && frame < r.NextCheck) return r.Ptr;
+        IntPtr p = t.GetNativeTexturePtr();
+        if (r.Ptr != IntPtr.Zero && r.Ptr != p) r.Unstable = true;
+        r.Ptr = p;
+        r.Uses++;
+        r.NextCheck = frame + NativeRecheckFrames;
+        return p;
     }
 
     public void PrepareFrame(RenderTexture src, RenderTexture dst, RenderTexture depthNormals, ref ShaderParams p, Matrix4x4 viewProj)
     {
-        if (disposed || !src || !dst || !depthNormals) return;
-        IntPtr sp = src.GetNativeTexturePtr();
-        IntPtr dp = dst.GetNativeTexturePtr();
-        IntPtr dnp = depthNormals.GetNativeTexturePtr();
+        if (disposed || failed || !src || !dst || !depthNormals) return;
+        IntPtr sp = NativePtr(src);
+        IntPtr dp = NativePtr(dst);
+        IntPtr dnp = NativePtr(depthNormals);
         if (sp == IntPtr.Zero || dp == IntPtr.Zero || dnp == IntPtr.Zero) return;
 
         lock (paramLock)
@@ -144,20 +200,21 @@ internal sealed partial class ShaderBridge : IDisposable
     // Chamar antes de PrepareFrame.
     public void SetSnowTextures(Texture characters, Texture trail)
     {
-        IntPtr a = characters ? characters.GetNativeTexturePtr() : IntPtr.Zero;
-        IntPtr b = trail ? trail.GetNativeTexturePtr() : IntPtr.Zero;
+        if (disposed || failed) return;
+        IntPtr a = characters ? NativePtr(characters) : IntPtr.Zero;
+        IntPtr b = trail ? NativePtr(trail) : IntPtr.Zero;
         lock (paramLock) { extraPtrs[0] = a; extraPtrs[1] = b; }
     }
 
     public bool RequestReload()
     {
-        if (disposed) return false;
+        if (disposed || unsupported) return false;
         reloadRequested = true;
         failed = false;
         return true;
     }
 
-    void OnRenderEvent(int eventId)
+    void OnRenderEvent()
     {
         if (disposed || failed) return;
 
@@ -216,18 +273,7 @@ internal sealed partial class ShaderBridge : IDisposable
                 return;
 
             if (!HasCNN && p.NeuralParams.x >= 2f) p.NeuralParams.x = 0;
-            if (p.NeuralParams.x < 2f)
-            {
-                temporalUnavailable = false;
-                if (views[0] != IntPtr.Zero) ReleaseTemporal();
-            }
-            else if (!temporalUnavailable && views[0] == IntPtr.Zero && !CreateTemporal(w, h))
-            {
-                ReleaseTemporal();
-                temporalUnavailable = true;
-                Debug.LogError("[Luz] Temporal UAV allocation failed. Neural pass disabled.");
-            }
-            if (temporalUnavailable) p.NeuralParams.x = 0;
+            EnsureTemporal(ref p, w, h);
             p.NeuralParams.w = lastMode == (int)p.NeuralParams.x ? previousFar : 0f;
             p.PrevVP0 = prevViewProj.GetRow(0); p.PrevVP1 = prevViewProj.GetRow(1);
             p.PrevVP2 = prevViewProj.GetRow(2); p.PrevVP3 = prevViewProj.GetRow(3);
@@ -251,6 +297,7 @@ internal sealed partial class ShaderBridge : IDisposable
 
     bool InitDeviceAndResources(IntPtr sampleUnityPtr, int w, int h)
     {
+        ReleaseDeviceObjects(); // sobra de uma tentativa anterior que falhou no meio
         IntPtr tex = ResolveTexture2D(sampleUnityPtr);
         if (tex == IntPtr.Zero)
         {
@@ -335,6 +382,13 @@ internal sealed partial class ShaderBridge : IDisposable
 
     bool CompileAllShaders(out IntPtr oVs, out IntPtr oWorld, out IntPtr[] kernels, out IntPtr oPre, out IntPtr oBH, out IntPtr oBV, out IntPtr oComp)
     {
+        if (TryCompileAll(out oVs, out oWorld, out kernels, out oPre, out oBH, out oBV, out oComp)) return true;
+        // Se algum shader veio do cache em disco, descarta tudo e tenta uma vez compilando do zero.
+        return DropDiskShaders() && TryCompileAll(out oVs, out oWorld, out kernels, out oPre, out oBH, out oBV, out oComp);
+    }
+
+    bool TryCompileAll(out IntPtr oVs, out IntPtr oWorld, out IntPtr[] kernels, out IntPtr oPre, out IntPtr oBH, out IntPtr oBV, out IntPtr oComp)
+    {
         oVs = oWorld = oPre = oBH = oBV = oComp = IntPtr.Zero;
         kernels = new IntPtr[8];
         if (!File.Exists(hlslPath))
@@ -344,6 +398,7 @@ internal sealed partial class ShaderBridge : IDisposable
         }
 
         byte[] src = File.ReadAllBytes(hlslPath);
+        lock (blobCache) { if (diskFolder == null) diskFolder = ShaderCache.FolderFor(hlslPath) ?? ""; }
         if (CompileVS(src, "VSMain", out oVs)
             && CompilePS(src, "PSWorldLighting", out oWorld)
             && CompilePS(src, "PSBloomPrefilter", out oPre)
@@ -379,7 +434,7 @@ internal sealed partial class ShaderBridge : IDisposable
             Release(vs); Release(psWorld); ReleaseCNN(cnn); Release(psPrefilter); Release(psBlurH); Release(psBlurV); Release(psComposite);
             vs = nVs; psWorld = nWorld; cnn = nextCNN; psPrefilter = nPre; psBlurH = nBH; psBlurV = nBV; psComposite = nComp;
             ReleaseTemporal();
-            temporalUnavailable = false;
+            temporalUnavailable = temporalX2Unavailable = false;
             TextureGeneration++;
             LastReloadOk = true;
             Debug.Log("[Luz] Shader HLSL recarregado com sucesso (F9)!");
@@ -419,6 +474,82 @@ internal sealed partial class ShaderBridge : IDisposable
     // fica guardado enquanto o arquivo .hlsl for o mesmo; o cache segura uma referencia de cada blob.
     static readonly System.Collections.Generic.Dictionary<string, IntPtr> blobCache = new System.Collections.Generic.Dictionary<string, IntPtr>();
     static byte[] blobCacheSource;
+    static string diskFolder, diskKey;
+    static bool diskUsed, diskOff;
+    static volatile bool prewarmStop;
+    static bool prewarmStarted;
+    const uint CompileFlags = 0x00008000; // OPTIMIZATION_LEVEL3
+
+    // Compila num thread de fundo enquanto o jogador esta no menu, para a entrada no mapa nao travar.
+    public static void Prewarm(string hlslPath)
+    {
+        if (prewarmStarted || SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Direct3D11) return;
+        prewarmStarted = true;
+        var worker = new System.Threading.Thread(delegate() { PrewarmWorker(hlslPath); });
+        worker.IsBackground = true;
+        worker.Priority = System.Threading.ThreadPriority.BelowNormal;
+        worker.Name = "Farewell shaders";
+        worker.Start();
+    }
+
+    public static void StopPrewarm() { prewarmStop = true; }
+
+    static void PrewarmWorker(string hlslPath)
+    {
+        try
+        {
+            if (!File.Exists(hlslPath)) return;
+            byte[] src = File.ReadAllBytes(hlslPath);
+            lock (blobCache) { if (diskFolder == null) diskFolder = ShaderCache.FolderFor(hlslPath) ?? ""; }
+            string[] entries = {
+                "VSMain", "PSWorldLighting", "PSComposite", "PSBloomPrefilter", "PSBloomBlurH", "PSBloomBlurV",
+                "CSResolve", "PSTexture2x", "CSA0", "CSA1", "CSA2", "CSA3" };
+            bool neural = File.Exists(Path.Combine(Path.GetDirectoryName(hlslPath), "FarewellNeural.bin"));
+            for (int i = 0; i < entries.Length && !prewarmStop; i++)
+            {
+                if (i >= 6 && !neural) break;
+                string target = i == 0 ? "vs_5_0" : entries[i].StartsWith("CS", StringComparison.Ordinal) ? "cs_5_0" : "ps_5_0";
+                IntPtr blob = CompileBlob(src, entries[i], target);
+                if (blob == IntPtr.Zero) return; // o thread de desenho repete e mostra o erro
+                Release(blob);
+            }
+        }
+        catch (Exception ex) { Debug.LogWarning("[Luz] Preparo dos shaders: " + ex.Message); }
+    }
+
+    static bool DropDiskShaders()
+    {
+        lock (blobCache)
+        {
+            if (!diskUsed || diskOff) return false;
+            diskOff = true;
+            foreach (IntPtr old in blobCache.Values) Release(old);
+            blobCache.Clear();
+            ShaderCache.Purge(diskFolder, null);
+        }
+        Debug.LogWarning("[Luz] Cache de shaders descartado; compilando de novo.");
+        return true;
+    }
+
+    static IntPtr LoadDiskBlob(string entry)
+    {
+        if (diskOff) return IntPtr.Zero;
+        byte[] code = ShaderCache.Load(diskFolder, diskKey, entry);
+        if (code == null) return IntPtr.Zero;
+        IntPtr blob;
+        if (D3DCreateBlob((IntPtr)code.Length, out blob) < 0 || blob == IntPtr.Zero) return IntPtr.Zero;
+        Marshal.Copy(code, 0, BlobPtr(blob), code.Length);
+        diskUsed = true;
+        return blob;
+    }
+
+    static void SaveDiskBlob(string entry, IntPtr blob)
+    {
+        if (diskOff) return;
+        byte[] code = new byte[(int)BlobSize(blob).ToInt64()];
+        Marshal.Copy(BlobPtr(blob), code, 0, code.Length);
+        ShaderCache.Save(diskFolder, diskKey, entry, code);
+    }
 
     static bool SameSource(byte[] a, byte[] b)
     {
@@ -427,7 +558,7 @@ internal sealed partial class ShaderBridge : IDisposable
         return true;
     }
 
-    IntPtr CompileBlob(byte[] src, string entry, string target)
+    static IntPtr CompileBlob(byte[] src, string entry, string target)
     {
         lock (blobCache)
         {
@@ -437,14 +568,21 @@ internal sealed partial class ShaderBridge : IDisposable
                 {
                     foreach (IntPtr old in blobCache.Values) Release(old);
                     blobCache.Clear();
+                    diskKey = ShaderCache.KeyOf(src, CompileFlags);
+                    ShaderCache.Purge(diskFolder, diskKey);
                 }
                 blobCacheSource = src;
             }
             IntPtr blob;
             if (!blobCache.TryGetValue(entry, out blob))
             {
-                blob = CompileBlobUncached(src, entry, target);
-                if (blob == IntPtr.Zero) return IntPtr.Zero;
+                blob = LoadDiskBlob(entry);
+                if (blob == IntPtr.Zero)
+                {
+                    blob = CompileBlobUncached(src, entry, target);
+                    if (blob == IntPtr.Zero) return IntPtr.Zero;
+                    SaveDiskBlob(entry, blob);
+                }
                 blobCache[entry] = blob;
             }
             Marshal.AddRef(blob);
@@ -452,10 +590,10 @@ internal sealed partial class ShaderBridge : IDisposable
         }
     }
 
-    IntPtr CompileBlobUncached(byte[] src, string entry, string target)
+    static IntPtr CompileBlobUncached(byte[] src, string entry, string target)
     {
         IntPtr code, err;
-        int hr = D3DCompile(src, (IntPtr)src.Length, hlslPath, IntPtr.Zero, IntPtr.Zero, entry, target, 0x00008000, 0, out code, out err);
+        int hr = D3DCompile(src, (IntPtr)src.Length, "Farewell.hlsl", IntPtr.Zero, IntPtr.Zero, entry, target, CompileFlags, 0, out code, out err);
         if (err != IntPtr.Zero)
         {
             IntPtr p = BlobPtr(err);
@@ -814,7 +952,7 @@ internal sealed partial class ShaderBridge : IDisposable
 
     void ReleaseInternalRTs()
     {
-        temporalUnavailable = false;
+        temporalUnavailable = temporalX2Unavailable = false;
         ReleaseTemporal();
         ReleaseTextureScratch();
         Release(rtvWorld); Release(srvWorld); Release(texWorld);
@@ -825,26 +963,49 @@ internal sealed partial class ShaderBridge : IDisposable
         rtvBloomB = srvBloomB = texBloomB = IntPtr.Zero;
     }
 
+    void ReleaseDeviceObjects()
+    {
+        if (device == IntPtr.Zero && ctx == IntPtr.Zero) return;
+        ReleaseInternalRTs();
+        lastW = lastH = 0;
+        Drop(ref cachedSrcSrv); Drop(ref cachedSrcTex);
+        Drop(ref cachedDstRtv); Drop(ref cachedDstTex);
+        Drop(ref cachedDnSrv); Drop(ref cachedDnTex);
+        lastSrcPtr = lastDstPtr = lastDnPtr = IntPtr.Zero;
+        for (int i = 0; i < 2; i++)
+        {
+            Drop(ref extraSrv[i]); Drop(ref extraTex[i]);
+            lastExtras[i] = IntPtr.Zero;
+        }
+        Drop(ref vs); Drop(ref psWorld); Drop(ref psPrefilter); Drop(ref psBlurH); Drop(ref psBlurV); Drop(ref psComposite);
+        ReleaseCNN(cnn);
+        Drop(ref cbuffer); Drop(ref samplerLinear); Drop(ref blendOpaque); Drop(ref depthDisabled); Drop(ref rasterCullNone);
+        Drop(ref ctx); Drop(ref device);
+    }
+
+    static void Drop(ref IntPtr obj)
+    {
+        IntPtr old = obj;
+        obj = IntPtr.Zero;
+        Release(old);
+    }
+
     public void Dispose()
     {
         if (disposed) return;
+        disposed = true; // um evento que ainda vai comecar ja desiste aqui
+        lock (liveBridges) liveBridges.Remove(eventId);
         CancelTexture();
-        disposed = true;
-        initialized = false;
-
-        ReleaseInternalRTs();
-        Release(cachedSrcSrv); Release(cachedSrcTex);
-        Release(cachedDstRtv); Release(cachedDstTex);
-        Release(cachedDnSrv); Release(cachedDnTex);
-        for (int i = 0; i < 2; i++) { Release(extraSrv[i]); Release(extraTex[i]); }
-        Release(vs); Release(psWorld); ReleaseCNN(cnn); Release(psPrefilter); Release(psBlurH); Release(psBlurV); Release(psComposite);
-        Release(cbuffer); Release(samplerLinear); Release(blendOpaque); Release(depthDisabled); Release(rasterCullNone);
-        Release(ctx); Release(device);
-
-        if (cbufHost != IntPtr.Zero)
+        nativeRefs.Clear();
+        lock (renderLock) // espera o quadro que o thread de desenho esta terminando
         {
-            Marshal.FreeHGlobal(cbufHost);
-            cbufHost = IntPtr.Zero;
+            initialized = false;
+            ReleaseDeviceObjects();
+            if (cbufHost != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(cbufHost);
+                cbufHost = IntPtr.Zero;
+            }
         }
     }
 
@@ -858,8 +1019,10 @@ internal sealed partial class ShaderBridge : IDisposable
     static extern int D3DCompile(byte[] src, IntPtr srcSize, string sourceName, IntPtr defines, IntPtr include,
         string entryPoint, string target, uint flags1, uint flags2, out IntPtr code, out IntPtr errMsgs);
 
+    [DllImport("D3DCompiler_47.dll", CallingConvention = CallingConvention.StdCall)]
+    static extern int D3DCreateBlob(IntPtr size, out IntPtr blob);
+
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int QI_Fn(IntPtr self, ref Guid iid, out IntPtr ppv);
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate uint Release_Fn(IntPtr self);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void GetDevice_Fn(IntPtr self, out IntPtr dev);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void GetResource_Fn(IntPtr self, out IntPtr res);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void TexGetDesc_Fn(IntPtr self, out D3D11_TEXTURE2D_DESC desc);
@@ -906,7 +1069,8 @@ internal sealed partial class ShaderBridge : IDisposable
     }
 
     static int QueryInterface(IntPtr obj, ref Guid iid, out IntPtr ppv) { return Vtbl<QI_Fn>(obj, 0)(obj, ref iid, out ppv); }
-    static void Release(IntPtr obj) { if (obj != IntPtr.Zero) Vtbl<Release_Fn>(obj, 2)(obj); }
+    // Marshal.Release em vez de um delegate por chamada: sao dezenas por quadro e cada delegate era lixo para o GC.
+    static void Release(IntPtr obj) { if (obj != IntPtr.Zero) Marshal.Release(obj); }
     static void GetDevice(IntPtr obj, out IntPtr dev) { Vtbl<GetDevice_Fn>(obj, 3)(obj, out dev); }
     static void ViewGetResource(IntPtr srv, out IntPtr res) { Vtbl<GetResource_Fn>(srv, 7)(srv, out res); }
     static void TexGetDesc(IntPtr tex, out D3D11_TEXTURE2D_DESC desc) { Vtbl<TexGetDesc_Fn>(tex, 10)(tex, out desc); }

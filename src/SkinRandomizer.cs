@@ -153,6 +153,10 @@ internal sealed class SkinRandomizer
     string lastLocalRolledId = "";
     int prewarmedCatalogCount = -1;
 
+    // Escolha feita pelo jogador antes do sorteio mexer na configuracao. Volta quando o sorteio e desligado.
+    bool hasUserChoice, userSkinEnabled, wroteSkinEnabled;
+    string userActiveSkin, userBindings, wroteActiveSkin, wroteBindings;
+
     // Cache de compatibilidade: EvaluateCompatibility le weights.txt do disco e varre todos os Transforms do
     // personagem por skin. Antes rodava a cada 4s + em cada sorteio; agora so quando personagem/catalogo/config mudam.
     readonly List<string> compatBaseIds = new List<string>(24);
@@ -311,6 +315,40 @@ internal sealed class SkinRandomizer
         return folded != 0u ? folded : 0x0077A1B3u;
     }
 
+    bool ConfigIsOurs(LuzConfig cfg)
+    {
+        return hasUserChoice && cfg.SkinEnabled == wroteSkinEnabled && string.Equals(cfg.ActiveSkin ?? "", wroteActiveSkin)
+            && string.Equals(cfg.SkinBindings ?? "", wroteBindings);
+    }
+
+    void RememberUserChoice(LuzConfig cfg)
+    {
+        if (ConfigIsOurs(cfg)) return; // ainda e a skin que o proprio sorteio pos
+        hasUserChoice = true;
+        userSkinEnabled = cfg.SkinEnabled;
+        userActiveSkin = cfg.ActiveSkin ?? "";
+        userBindings = cfg.SkinBindings ?? "";
+    }
+
+    void NoteWritten(LuzConfig cfg)
+    {
+        wroteSkinEnabled = cfg.SkinEnabled;
+        wroteActiveSkin = cfg.ActiveSkin ?? "";
+        wroteBindings = cfg.SkinBindings ?? "";
+    }
+
+    // Se o jogador trocou de skin a mao com o sorteio ligado, a escolha nova e que vale.
+    void RestoreUserChoice(LuzConfig cfg, SkinManager localSkins)
+    {
+        bool ours = ConfigIsOurs(cfg);
+        hasUserChoice = false;
+        if (!ours) return;
+        cfg.SkinEnabled = userSkinEnabled;
+        cfg.ActiveSkin = userActiveSkin;
+        cfg.SkinBindings = userBindings;
+        localSkins.LoadPerCharacterBindings(userBindings);
+    }
+
     public void CopyChallengeCodeToClipboard()
     {
         if (string.IsNullOrEmpty(activeChallengeCode))
@@ -359,8 +397,10 @@ internal sealed class SkinRandomizer
     {
         if (cfg == null || localSkins == null || !local || local.IsDead)
         {
-            if (wasEnabled || ActiveChaosCount > 0)
-                StopAndRestoreChaos();
+            // Morrer nao reinicia o sorteio: com o codigo de desafio, quem caia voltava ao primeiro
+            // passo da sequencia e ficava com skins diferentes das dos amigos.
+            if (ActiveChaosCount > 0 || AnyChaosSlotInUse())
+                RestoreAllChaosSlots();
             IsActive = false;
             BannerAlpha = 0f;
             return;
@@ -374,6 +414,7 @@ internal sealed class SkinRandomizer
                 wasEnabled = false;
                 StopAndRestoreChaos();
             }
+            if (hasUserChoice) RestoreUserChoice(cfg, localSkins);
             IsActive = false;
             BannerAlpha = 0f;
             return;
@@ -471,6 +512,11 @@ internal sealed class SkinRandomizer
             }
             if (slot.Manager != null)
             {
+                if (slot.Manager.IsStale)
+                {
+                    ClearSingleChaosSlot(slot); // skins recarregadas: a proxima varredura veste de novo
+                    continue;
+                }
                 slot.Manager.Tick();
                 if (slot.Manager.IsApplied)
                     active++;
@@ -504,6 +550,7 @@ internal sealed class SkinRandomizer
 
         float fadeSec = Mathf.Clamp(cfg.RandomizerFadeSec, 0f, 1.5f);
         localSkins.CrossfadeDuration = fadeSec;
+        RememberUserChoice(cfg);
 
         if (string.IsNullOrEmpty(picked))
         {
@@ -533,6 +580,7 @@ internal sealed class SkinRandomizer
             LastRolledName = SkinManager.FormatSkinDisplayName(picked);
         }
 
+        NoteWritten(cfg);
         lastRollAt = now;
 
         if (mode == 1)

@@ -39,7 +39,8 @@ internal sealed class SnowTrail
     CommandBuffer cmd;
     Camera cam;
     Material maskMat;
-    bool maskTried, dirty;
+    bool maskTried, dirty, uploaded;
+    float nextUpload;
     int cx, cz, refillRow;
     bool centered;
     float clock;
@@ -66,8 +67,11 @@ internal sealed class SnowTrail
             Refill();
             foreach (Walker wk in walkers.Values) Press(wk, c.transform.position);
         }
-        if (!dirty) return;
+        // 1 MB por envio: andando na neve isso ia para a placa em todo quadro, embora o rastro so mude 30x/s.
+        if (!dirty || (uploaded && Time.unscaledTime < nextUpload)) return;
         dirty = false;
+        uploaded = true;
+        nextUpload = Time.unscaledTime + Step;
         tex.LoadRawTextureData(data);
         tex.Apply(false, false);
     }

@@ -11,6 +11,7 @@ internal sealed partial class ShaderBridge
     readonly IntPtr[] targets = new IntPtr[2], zeroTargets = new IntPtr[2], originalTargets = new IntPtr[2];
     readonly IntPtr[] originalCB = new IntPtr[1], originalSampler = new IntPtr[1];
     int historyIndex;
+    bool temporalX2Unavailable;
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     delegate void SetUAV(IntPtr context, uint start, uint count, IntPtr[] resources, IntPtr counters);
@@ -79,14 +80,44 @@ internal sealed partial class ShaderBridge
         }
     }
 
-    bool CreateTemporal(int w, int h)
+    // 0/1 so existem no modo x2: no modo padrao eram dezenas de MB de video reservados sem uso.
+    void EnsureTemporal(ref ShaderParams p, int w, int h)
+    {
+        if (p.NeuralParams.x < 2f)
+        {
+            temporalUnavailable = temporalX2Unavailable = false;
+            if (views[2] != IntPtr.Zero) ReleaseTemporal();
+            return;
+        }
+        if (temporalUnavailable) { p.NeuralParams.x = 0f; return; }
+        if (p.NeuralParams.x >= 3f && temporalX2Unavailable) p.NeuralParams.x = 2f;
+        bool x2 = p.NeuralParams.x >= 3f;
+        if (views[2] != IntPtr.Zero && x2 == (views[0] != IntPtr.Zero)) return;
+
+        ReleaseTemporal();
+        if (CreateTemporal(w, h, x2 ? 0 : 2)) return;
+        ReleaseTemporal();
+        if (x2)
+        {
+            temporalX2Unavailable = true;
+            p.NeuralParams.x = 2f;
+            Debug.LogWarning("[Luz] Sem memoria de video para o Temporal 3D + x2. Usando o Temporal 3D.");
+            if (CreateTemporal(w, h, 2)) return;
+            ReleaseTemporal();
+        }
+        temporalUnavailable = true;
+        p.NeuralParams.x = 0f;
+        Debug.LogError("[Luz] Temporal UAV allocation failed. Neural pass disabled.");
+    }
+
+    bool CreateTemporal(int w, int h, int first)
     {
         var desc = new D3D11_TEXTURE2D_DESC {
             Width = (uint)w, Height = (uint)h, MipLevels = 1, ArraySize = 1,
             Format = DXGI_FORMAT_R16G16B16A16_FLOAT,
             SampleDesc = new DXGI_SAMPLE_DESC { Count = 1 }, BindFlags = 8 | 128
         };
-        for (int j = 0; j < views.Length; j++)
+        for (int j = first; j < views.Length; j++)
         {
             if (CreateTexture2D(device, ref desc, IntPtr.Zero, out textures[j]) < 0 ||
                 CreateShaderResourceView(device, textures[j], IntPtr.Zero, out views[j]) < 0 ||

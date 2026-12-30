@@ -124,6 +124,37 @@ internal sealed partial class SkinManager
     static readonly Dictionary<string, PlayableCloneTemplate> s_playableCache = new Dictionary<string, PlayableCloneTemplate>(StringComparer.OrdinalIgnoreCase);
     static readonly Dictionary<string, string> s_hashCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     static int s_prewarmTick;
+    // Pacotes vestidos agora (jogador, parceiros, modo Chaos): as texturas sao as do cache, entao
+    // liberar um deles deixava o modelo branco ou sem malha no meio da partida.
+    static readonly Dictionary<string, int> s_packagesInUse = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+    static int s_cacheGeneration;
+    string heldPackage;
+    int heldGeneration;
+
+    void HoldPackage(string key)
+    {
+        ReleaseHeldPackage();
+        heldPackage = key;
+        heldGeneration = s_cacheGeneration;
+        int n;
+        s_packagesInUse.TryGetValue(key, out n);
+        s_packagesInUse[key] = n + 1;
+    }
+
+    void ReleaseHeldPackage()
+    {
+        if (heldPackage == null) return;
+        int n;
+        if (s_packagesInUse.TryGetValue(heldPackage, out n))
+        {
+            if (n > 1) s_packagesInUse[heldPackage] = n - 1;
+            else s_packagesInUse.Remove(heldPackage);
+        }
+        heldPackage = null;
+    }
+
+    /// <summary>O cache foi recarregado do disco: o que esta vestido aponta para texturas ja destruidas.</summary>
+    public bool IsStale { get { return isApplied && heldPackage != null && heldGeneration != s_cacheGeneration; } }
     static long PrewarmSoftBudgetBytes { get { return IntPtr.Size == 8 ? (1024L * 1024L * 1024L) : (256L * 1024L * 1024L); } }
     static int PrewarmMaxEntries { get { return IntPtr.Size == 8 ? 24 : 8; } }
     static bool s_playableScanned;
@@ -1093,6 +1124,8 @@ internal sealed partial class SkinManager
                     EnsurePlayableTemplatesScanned();
                     continue;
                 }
+                // Cache cheio: carregar mais so expulsaria as que acabaram de entrar.
+                if (s_prewarmedCache.Count >= PrewarmMaxEntries) break;
                 if (!s_prewarmedCache.ContainsKey(id) && PrewarmSingleSkin(id, useNoWeaponVariant: false) != null)
                     newlyLoaded++;
                 SkinCatalogEntry ce = GetEntry(id);
@@ -1337,6 +1370,7 @@ internal sealed partial class SkinManager
                     (string.Equals(kv.Key, protectedKey, StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(kv.Key, protectedKey + "|nobat", StringComparison.OrdinalIgnoreCase)))
                     continue;
+                if (s_packagesInUse.ContainsKey(kv.Key)) continue;
                 if (kv.Value.LastUsedTick < oldestTick)
                 {
                     oldestTick = kv.Value.LastUsedTick;
@@ -1377,6 +1411,7 @@ internal sealed partial class SkinManager
         s_prewarmedCache.Clear();
         s_playableCache.Clear();
         s_playableScanned = false;
+        s_cacheGeneration++;
     }
 
     // ---- Pool de Personagens Jogaveis Licenciados (Respeito Estrito a DLC Steam!) ----
@@ -1614,7 +1649,7 @@ internal sealed partial class SkinManager
 
         int aid = actor.GetInstanceID();
 
-        if (isApplied && appliedSkin == targetSkin && appliedPlayerId == aid && appliedHideModWeapon == effectiveHideModWeapon)
+        if (isApplied && appliedSkin == targetSkin && appliedPlayerId == aid && appliedHideModWeapon == effectiveHideModWeapon && !IsStale)
         {
             if (appliedHideWeapon != effectiveHideWeapon)
                 UpdateWeaponVisibilityLive(actor.transform, effectiveHideWeapon);
@@ -1629,7 +1664,13 @@ internal sealed partial class SkinManager
             return false;
 
         // 2) Tenta obter do Pre-Cache Zero-Travada (chave separada skinId + "|nobat" quando effectiveHideModWeapon == true!)
-        PrewarmedSkinPackage pkg = PrewarmSingleSkin(targetSkin, effectiveHideModWeapon);
+        PrewarmedSkinPackage pkg = null;
+        try { pkg = PrewarmSingleSkin(targetSkin, effectiveHideModWeapon); }
+        catch (Exception ex)
+        {
+            // Sem isto a skin com arquivo ruim era relida do disco 4 vezes por segundo.
+            Debug.LogWarning("[Luz/Skins] Falha ao carregar '" + targetSkin + "': " + ex.Message);
+        }
         if (pkg == null)
         {
             failedSkinKey = attemptKey;
@@ -1656,7 +1697,21 @@ internal sealed partial class SkinManager
 
             Restore(silent: true);
 
-            CommitValidatedObjPlan(actor.transform, plan, pkg.TexByName, pkg.FallbackMain, pkg.FallbackNormal, pkg.FallbackEmission, pkg.Tint, effectiveHideWeapon);
+            try
+            {
+                HoldPackage(pkg.SkinId);
+                CommitValidatedObjPlan(actor.transform, plan, pkg.TexByName, pkg.FallbackMain, pkg.FallbackNormal, pkg.FallbackEmission, pkg.Tint, effectiveHideWeapon);
+            }
+            catch (Exception ex)
+            {
+                Restore(silent: true); // devolve o corpo original em vez de deixar o personagem pela metade
+                ActivateCrossfade(outGhost, null, gatherIncoming: false); // sem ator: so descarta o fantasma
+                failedSkinKey = attemptKey;
+                LastStatus = "Erro ao aplicar skin: " + ex.Message;
+                LastDiagnostics = ex.ToString();
+                Debug.LogWarning("[Luz/Skins] Falha ao vestir '" + targetSkin + "': " + ex);
+                return false;
+            }
 
             trackedActor = actor;
             appliedSkin = targetSkin;
@@ -1688,6 +1743,7 @@ internal sealed partial class SkinManager
 
             Restore(silent: true);
 
+            HoldPackage(pkg.SkinId);
             activeTexMap = pkg.TexByName;
             activeFallbackMain = pkg.FallbackMain;
             activeFallbackNormal = pkg.FallbackNormal;
@@ -2449,6 +2505,7 @@ internal sealed partial class SkinManager
 
     void Restore(bool silent)
     {
+        ReleaseHeldPackage();
         ClearArmory();
         ReleaseWeapons();
         ClearCrossfadeImmediate();
@@ -3646,7 +3703,6 @@ internal sealed partial class SkinManager
         var globalUvs = new List<Vector2>(24000);
         var globalBws = new List<BoneWeight>(rawWeights != null ? 24000 : 0);
         var dedupMap = new Dictionary<DedupKey, int>(24000);
-        var legacyTokenSet = new HashSet<string>(StringComparer.Ordinal);
 
         int faceCorners = 0;
         bool hasAnyUv = false;
@@ -3710,7 +3766,6 @@ internal sealed partial class SkinManager
                             while (pos < len && line[pos] != ' ' && line[pos] != '\t') pos++;
 
                             string tok = line.Substring(start, pos - start);
-                            legacyTokenSet.Add(tok);
                             faceCorners++;
 
                             int vi, ti, ni;
@@ -3862,14 +3917,12 @@ internal sealed partial class SkinManager
         }
 
         sw.Stop();
-        int beforeVerts = legacyTokenSet.Count;
-        int beforeParts = Mathf.Max(1, (beforeVerts + 60000 - 1) / 60000);
         int afterVerts = 0;
         for (int i = 0; i < parts.Count; i++) afterVerts += parts[i].Vertices.Length;
 
         statsReport = string.Format(CultureInfo.InvariantCulture,
-            "Dedup OBJ: cantos={0} | antes={1} verts/{2} parte(s) -> depois={3} verts/{4} parte(s) | carga={5:F1} ms",
-            faceCorners, beforeVerts, beforeParts, afterVerts, parts.Count, sw.Elapsed.TotalMilliseconds);
+            "OBJ: cantos={0} -> {1} verts/{2} parte(s) | carga={3:F1} ms",
+            faceCorners, afterVerts, parts.Count, sw.Elapsed.TotalMilliseconds);
 
         return parts;
     }
@@ -4316,13 +4369,14 @@ internal sealed partial class SkinManager
     static Color? TryLoadTint(string path)
     {
         if (!File.Exists(path)) return null;
-        string s = File.ReadAllText(path).Trim();
-        if (s.StartsWith("#") && s.Length == 7)
+        string s;
+        try { s = File.ReadAllText(path).Trim(); }
+        catch { return null; }
+        if (s.Length == 7 && s[0] == '#')
         {
-            int r = Convert.ToInt32(s.Substring(1, 2), 16);
-            int g = Convert.ToInt32(s.Substring(3, 2), 16);
-            int b = Convert.ToInt32(s.Substring(5, 2), 16);
-            return new Color(r / 255f, g / 255f, b / 255f, 1f);
+            int rgb;
+            if (!int.TryParse(s.Substring(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out rgb)) return null;
+            return new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, 1f);
         }
         string[] parts = s.Split(',');
         if (parts.Length >= 3)

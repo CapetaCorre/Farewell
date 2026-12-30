@@ -30,6 +30,7 @@ internal sealed class SkinAnimPreset
     public bool AuraTransformEnabled = true;
     public float AuraGlowStrength = 0.65f;
     public string StyleNote = "";
+    public int SampledThumbId; // miniatura de onde a cor ja foi lida (a leitura para a GPU, so vale uma vez)
 }
 
 internal sealed class ArmoryWeaponBinding
@@ -369,8 +370,9 @@ internal sealed class SkinThemesManager
             p.AuraColor = entry.AuraColor;
             p.TrailColor = new Color(entry.AuraColor.r, entry.AuraColor.g, entry.AuraColor.b, 0.92f);
         }
-        else if (p.IsAutoDerived && entry.Thumbnail != null)
+        else if (p.IsAutoDerived && entry.Thumbnail != null && p.SampledThumbId != entry.Thumbnail.GetInstanceID())
         {
+            p.SampledThumbId = entry.Thumbnail.GetInstanceID();
             Color dom;
             if (TrySampleDominantVibrantColor(entry.Thumbnail, out dom))
             {
@@ -657,6 +659,7 @@ internal sealed class SkinThemesManager
         col = Color.white;
         if (string.IsNullOrEmpty(raw)) return false;
         string s = raw.Trim();
+        if (s.Length == 0) return false;
         if (s[0] == '#' && (s.Length == 7 || s.Length == 9))
         {
             try

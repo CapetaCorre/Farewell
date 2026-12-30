@@ -25,6 +25,11 @@ internal sealed class Visual
     Color oldSky, oldEquator, oldGround;
     float oldAmbientInt;
     bool active;
+    // Cena de onde a luz ambiente foi lida. Trocar de mapa nao pode levar a luz do anterior junto.
+    UnityEngine.SceneManagement.Scene litScene;
+    // Fator noturno ja aplicado as luzes do mapa; -1 = luz padrao. Evita reescrever todas em todo quadro.
+    float mapLightFactor = -1f;
+    bool mapLightsReady;
     Camera camera;
     Light mainSun;
     LuzPostFX postFx;
@@ -45,6 +50,7 @@ internal sealed class Visual
     public void TickSun(LuzConfig cfg)
     {
         if (!active || !mainSun || cfg == null) return;
+        if (UnityEngine.SceneManagement.SceneManager.GetActiveScene() != litScene) return; // Apply refaz na cena nova
 
         if (cfg.DayNightCycle)
         {
@@ -176,14 +182,18 @@ internal sealed class Visual
         // Luzes do mapa (Point/Spot) ficam mais fortes e amplas a noite ou na tempestade
         float stormBoost = postFx ? postFx.CurrentRain * 0.55f : 0f;
         float artificialFactor = Mathf.Clamp01(nightFactor + stormBoost);
-        foreach (var pair in originalLights)
+        if (mapLightFactor < 0f || Mathf.Abs(artificialFactor - mapLightFactor) > 0.004f)
         {
-            Light l = pair.Key;
-            if (!l || l == mainSun) continue;
-            if (l.type == LightType.Point || l.type == LightType.Spot)
+            mapLightFactor = artificialFactor;
+            foreach (var pair in originalLights)
             {
-                l.range = pair.Value.range * Mathf.Lerp(1.1f, 1.55f, artificialFactor);
-                l.intensity = pair.Value.intensity * Mathf.Lerp(1.0f, 1.85f, artificialFactor);
+                Light l = pair.Key;
+                if (!l || l == mainSun) continue;
+                if (l.type == LightType.Point || l.type == LightType.Spot)
+                {
+                    l.range = pair.Value.range * Mathf.Lerp(1.1f, 1.55f, artificialFactor);
+                    l.intensity = pair.Value.intensity * Mathf.Lerp(1.0f, 1.85f, artificialFactor);
+                }
             }
         }
 
@@ -222,11 +232,13 @@ internal sealed class Visual
 
     public void Apply(Camera current, List<PlayerCharacter> players, LuzConfig cfg)
     {
-        if (camera != current) Restore();
+        UnityEngine.SceneManagement.Scene scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+        if (camera != current || (active && scene != litScene)) Restore();
         if (!active)
         {
             camera = current;
             active = true;
+            litScene = scene;
 
             // Desliga SSAOPro antigo da Unity (evita halo em barra de vida e economiza GPU; nosso HLSL faz GTAO/HBAO+/SSAO/SSGI)
             ao = camera.GetComponent<SSAOPro>();
@@ -251,17 +263,14 @@ internal sealed class Visual
 
             CaptureAndConfigureLights(cfg);
 
-            string hlslPath = Path.Combine(Path.Combine(Application.dataPath, "Plugins"), "Farewell.hlsl");
-            postFx = camera.gameObject.GetComponent<LuzPostFX>();
-            if (!postFx) postFx = camera.gameObject.AddComponent<LuzPostFX>();
-            postFx.Setup(camera, mainSun, hlslPath, cfg);
-
+            AttachPostFx(cfg);
             Debug.Log("[Luz] Visual v3 ativo: " + current.actualRenderingPath + " sun=" + (mainSun ? mainSun.name : "nenhum"));
         }
         else
         {
             UpdateLightsLive(cfg);
             if (postFx) postFx.UpdateConfig(cfg);
+            else AttachPostFx(cfg);
         }
 
         // Atualiza qualidade das sombras CSM conforme o menu (somente quando mudar, evitando setter 4x/s)
@@ -316,9 +325,29 @@ internal sealed class Visual
         }
     }
 
+    public static string HlslPath
+    {
+        get { return Path.Combine(Path.Combine(Application.dataPath, "Plugins"), "Farewell.hlsl"); }
+    }
+
+    // Sempre um componente novo: o anterior, mesmo com Destroy pedido, ainda aparece no GetComponent ate o
+    // fim do quadro. Reaproveita-lo fazia o visual sumir quando era desligado e religado no mesmo quadro.
+    void AttachPostFx(LuzConfig cfg)
+    {
+        foreach (LuzPostFX old in camera.gameObject.GetComponents<LuzPostFX>())
+        {
+            old.Cleanup();
+            UnityEngine.Object.Destroy(old);
+        }
+        postFx = camera.gameObject.AddComponent<LuzPostFX>();
+        postFx.Setup(camera, mainSun, HlslPath, cfg);
+    }
+
     void CaptureAndConfigureLights(LuzConfig cfg)
     {
         mainSun = null;
+        mapLightFactor = -1f;
+        mapLightsReady = false;
         float bestIntensity = -1f;
         Light[] lights = UnityEngine.Object.FindObjectsOfType<Light>();
 
@@ -357,26 +386,27 @@ internal sealed class Visual
             ApplyDayNightLighting(cfg);
             return;
         }
-        Color tempTint = Mathf.Abs(cfg.SunTempKelvin - 6500f) < 100f ? Color.white : KelvinToColor(cfg.SunTempKelvin);
+        if (mainSun)
+        {
+            mainSun.shadows = LightShadows.Soft;
+            mainSun.shadowBias = 0.025f;
+            mainSun.shadowNormalBias = 0.30f;
+            // Cor e forca do sol ja com a chuva. Escrever aqui a luz seca dava um quadro claro a cada
+            // 0,25 s, uma piscada no meio da tempestade.
+            ApplyStormLightingOverlay(cfg, 1f);
+        }
+        if (mapLightsReady && mapLightFactor < 0f) return;
+        // So na entrada ou ao sair do ciclo dia/noite, que tambem mexe na intensidade delas.
+        bool fromNight = mapLightFactor >= 0f;
+        mapLightFactor = -1f;
+        mapLightsReady = true;
         foreach (var pair in originalLights)
         {
             Light l = pair.Key;
-            if (!l) continue;
-            LightBackup b = pair.Value;
-
-            if (l == mainSun)
-            {
-                l.shadows = LightShadows.Soft;
-                l.shadowStrength = cfg.ShadowStrength;
-                l.shadowBias = 0.025f;
-                l.shadowNormalBias = 0.30f;
-                l.intensity = b.intensity * cfg.SunIntensity;
-                l.color = tempTint == Color.white ? b.color : b.color * tempTint;
-            }
-            else if (l.type == LightType.Point || l.type == LightType.Spot)
-            {
-                l.range = b.range * 1.2f;
-            }
+            if (!l || l == mainSun) continue;
+            if (l.type != LightType.Point && l.type != LightType.Spot) continue;
+            l.range = pair.Value.range * 1.2f;
+            if (fromNight) l.intensity = pair.Value.intensity;
         }
     }
 
@@ -435,6 +465,9 @@ internal sealed class Visual
         originalLights.Clear();
         mainSun = null;
         sunYawInit = false;
+        timeOfDayApplied = false;
+        mapLightFactor = -1f;
+        mapLightsReady = false;
 
         if (ao)
         {
@@ -448,10 +481,13 @@ internal sealed class Visual
         appliedShadowDist = -1f;
         appliedShadowCascades = -1;
         appliedShadowRes = -1;
-        RenderSettings.ambientSkyColor = oldSky;
-        RenderSettings.ambientEquatorColor = oldEquator;
-        RenderSettings.ambientGroundColor = oldGround;
-        RenderSettings.ambientIntensity = oldAmbientInt;
+        if (UnityEngine.SceneManagement.SceneManager.GetActiveScene() == litScene)
+        {
+            RenderSettings.ambientSkyColor = oldSky;
+            RenderSettings.ambientEquatorColor = oldEquator;
+            RenderSettings.ambientGroundColor = oldGround;
+            RenderSettings.ambientIntensity = oldAmbientInt;
+        }
 
         foreach (var pair in originalMats)
             if (pair.Key) pair.Key.sharedMaterials = pair.Value;
@@ -486,7 +522,7 @@ internal sealed class LuzPostFX : MonoBehaviour
     CommandBuffer depthCmd;
     RenderTexture rtOutput, rtDepthNormals;
     DepthTextureMode oldDepthMode;
-    bool initialized;
+    bool initialized, cleaned;
     bool glassOpen;
     Rect glassRect;
     int glassStyle = 1;
@@ -1054,7 +1090,7 @@ internal sealed class LuzPostFX : MonoBehaviour
         Matrix4x4 viewProj = cam.projectionMatrix * cam.worldToCameraMatrix;
         UpdateSnowTrail(src.width, src.height);
         bridge.PrepareFrame(src, rtOutput, rtDepthNormals, ref p, viewProj);
-        GL.IssuePluginEvent(bridge.CallbackPtr, 1);
+        bridge.IssueRenderEvent();
 
         if (bridge.IsReady)
             Graphics.Blit(rtOutput, dest);
@@ -1163,6 +1199,10 @@ internal sealed class LuzPostFX : MonoBehaviour
 
     public void Cleanup()
     {
+        // OnDestroy chama de novo no fim do quadro, quando a camera ja pode ter um componente novo.
+        if (cleaned) return;
+        cleaned = true;
+        enabled = false;
         upscaler.Clear();
         if (renderScale) renderScale.Detach();
         renderScale = null;
