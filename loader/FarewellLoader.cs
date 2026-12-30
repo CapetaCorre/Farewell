@@ -467,7 +467,7 @@ public static class FarewellLoader
         {
             Id = "farewell",
             Name = "Farewell Host",
-            Version = "2.0.0",
+            Version = "2.0.1",
             Side = "client-only",
             RequiresRestart = true,
             DllPath = s_farewellHostDllPath,
@@ -539,7 +539,7 @@ public static class FarewellLoader
         {
             Id = id,
             Name = name,
-            Version = "2.0.0",
+            Version = "2.0.1",
             Side = "client-only",
             RequiresRestart = false,
             IsVirtualModule = true,

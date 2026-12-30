@@ -5,6 +5,7 @@
 Texture2D    Tex0 : register(t0);
 Texture2D    Auxiliary : register(t2);
 Texture2D    Tex1 : register(t1);
+Texture2D    SnowTrailMap : register(t3); // so no PSWorldLighting, junto com Auxiliary = mascara de personagens
 SamplerState Samp : register(s0);
 
 cbuffer Params : register(b0)
@@ -605,6 +606,120 @@ float3 ComputeSunShafts(float2 uv)
 }
 
 // ============================================================
+// Neve: relevo, graos e rastro. Os numeros do mapa sao os de src/SnowTrail.cs.
+// ============================================================
+static const float SNOW_MAP_SIZE = 40.0;
+static const float SNOW_MAP_RES = 1024.0;
+static const float SNOW_FLAT = 64.0 / 255.0;
+
+float SnowTrailTexel(int2 p)
+{
+    float r = SnowTrailMap.Load(int3(p & 1023, 0)).a;
+    return r < 0.02 ? SNOW_FLAT : r; // sem mapa ligado, le zero
+}
+
+// Positivo = afundado (0..1), negativo = beirada levantada (0..-1).
+float SnowTrail(float2 xz)
+{
+    float2 p = xz * (SNOW_MAP_RES / SNOW_MAP_SIZE) - 0.5;
+    int2 i = int2(floor(p));
+    float2 f = p - floor(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float r = lerp(lerp(SnowTrailTexel(i), SnowTrailTexel(i + int2(1, 0)), f.x),
+                   lerp(SnowTrailTexel(i + int2(0, 1)), SnowTrailTexel(i + int2(1, 1)), f.x), f.y) - SNOW_FLAT;
+    return r > 0.0 ? r / (1.0 - SNOW_FLAT) : r / SNOW_FLAT;
+}
+
+float SnowHeight(float2 xz, float detail, float trail)
+{
+    float h = ValueNoise(xz * 0.55) * 0.16 + ValueNoise(xz * float2(1.9, 3.1) + 7.3) * 0.045;
+    h += (ValueNoise(xz * 9.0) * 0.010 + ValueNoise(xz * 27.0) * 0.0035) * detail;
+    return h - (trail > 0.0 ? trail * 0.12 : trail * 0.018);
+}
+
+// Luz que chega no chao, estimada pela cena em volta. A media tira o desenho do piso sem perder as sombras.
+float SnowLight(float2 uv, float depth, float worldDist, float night)
+{
+    float2 r = ScreenSize.zw * clamp(0.16 * ScreenSize.y / (max(worldDist, 0.5) * 2.0 * CamUp.w), 1.5, 26.0);
+    float sum = Luma(ToLinear(Tex0.SampleLevel(Samp, uv, 0).rgb)), weight = 1.0;
+    float spin = Hash21(floor(uv * ScreenSize.xy)) * 6.2831853; // sem girar, a borda da sombra vira degraus
+    [unroll]
+    for (int k = 0; k < 8; k++)
+    {
+        float s, c;
+        sincos(k * 2.39996 + spin, s, c);
+        float2 suv = uv + float2(c, s) * r * sqrt((k + 1.0) / 8.0);
+        float w = saturate(1.0 - abs(ReadDepth(suv) - depth) * CameraParams.y / (0.35 + worldDist * 0.03));
+        sum += Luma(ToLinear(Tex0.SampleLevel(Samp, suv, 0).rgb)) * w;
+        weight += w;
+    }
+    return smoothstep(lerp(0.02, 0.003, night), lerp(0.30, 0.05, night), sum / weight);
+}
+
+float3 ApplySnow(float3 col, float3 sceneSRGB, float2 uv, float depth, float3 worldPos, float3 worldNormal, float3 viewRay,
+                 float worldDist, float night, float3 sunDir, float shade, float snow, float keep)
+{
+    // Personagem = o que esta na mascara na mesma distancia da cena.
+    int2 px = clamp(int2(uv * ScreenSize.xy), int2(0, 0), int2(ScreenSize.xy) - 1);
+    float cd = DecodeFloatRG(Auxiliary.Load(int3(px, 0)).zw);
+    if (cd > 0.0 && abs(cd - depth) * CameraParams.y < 0.06 + worldDist * 0.004) return col;
+
+    float2 xz = worldPos.xz;
+    float sn = ValueNoise(xz * 0.45) * 0.6 + ValueNoise(xz * 1.9) * 0.4;
+    float cover = smoothstep(0.38, 0.72, worldNormal.y + (sn - 0.5) * 0.35) * smoothstep(0.0, 0.25, snow * 1.25 - sn)
+                * keep * (1.0 - smoothstep(140.0, 260.0, worldDist));
+    [branch]
+    if (cover < 0.004) return col;
+
+    float detail = 1.0 - smoothstep(9.0, 32.0, worldDist);
+    float2 rel = abs(xz - CameraPos.xz);
+    float inMap = (1.0 - smoothstep(16.0, 19.0, max(rel.x, rel.y))) * smoothstep(0.75, 0.92, worldNormal.y) * smoothstep(0.3, 1.0, snow);
+    float e = max(0.035, worldDist * 0.004);
+    float t0 = 0.0, tx = 0.0, tz = 0.0;
+    [branch]
+    if (inMap > 0.001)
+    {
+        // Paralaxe curta: o fundo da pegada fica abaixo da superficie.
+        t0 = SnowTrail(xz);
+        xz += viewRay.xz / max(-viewRay.y, 0.35) * max(t0, 0.0) * 0.07 * inMap;
+        t0 = SnowTrail(xz) * inMap;
+        tx = SnowTrail(xz + float2(e, 0.0)) * inMap;
+        tz = SnowTrail(xz + float2(0.0, e)) * inMap;
+    }
+    float h0 = SnowHeight(xz, detail, t0);
+    float2 slope = float2(SnowHeight(xz + float2(e, 0.0), detail, tx) - h0, SnowHeight(xz + float2(0.0, e), detail, tz) - h0) / e;
+    float3 n = normalize(worldNormal - float3(slope.x, 0.0, slope.y) * (1.0 - smoothstep(35.0, 90.0, worldDist)));
+
+    float pressed = saturate(t0);
+    float foliage = saturate((sceneSRGB.g - max(sceneSRGB.r, sceneSRGB.b) * 0.92) * 5.0);
+    float bare = ValueNoise(xz * 0.8 + 3.7) * 0.6 + ValueNoise(xz * 3.1) * 0.4;
+    cover *= lerp(0.45, 1.0, smoothstep(0.16, 0.36, bare)) * (1.0 - 0.42 * foliage) * (1.0 - 0.22 * pressed * pressed);
+
+    float light = SnowLight(uv, depth, worldDist, night) * shade;
+    float relief = clamp(saturate(dot(n, sunDir)) / max(saturate(dot(worldNormal, sunDir)), 0.18), 0.25, lerp(1.35, 0.85, saturate(pressed * 2.5)));
+    float3 ambient = lerp(float3(0.115, 0.137, 0.172), float3(0.020, 0.028, 0.050), night);
+    float3 direct = lerp(float3(0.50, 0.475, 0.43), float3(0.070, 0.088, 0.130), night);
+    // O ambiente tambem muda com o relevo, senao a neve na sombra volta a ser uma chapa.
+    float bowl = saturate(0.62 + 0.38 * n.y + dot(n.xz - worldNormal.xz, float2(0.45, 0.30)));
+    float3 lit = ambient * bowl * lerp(0.55, 1.0, shade) + direct * light * relief;
+    lit *= 1.0 + (ValueNoise(xz * 38.0) - 0.5) * 0.16 * detail;
+    lit *= lerp(float3(1.0, 1.0, 1.0), float3(0.36, 0.45, 0.60), smoothstep(0.0, 0.6, pressed));
+
+    // Cristais: poucos pontos, so perto e so onde bate luz.
+    [branch]
+    if (worldDist < 14.0 && pressed < 0.99)
+    {
+        float2 cell = floor(xz * 55.0);
+        float seed = Hash21(cell);
+        float3 facet = normalize(n + (float3(Hash21(cell + 11.0), 0.5, Hash21(cell + 29.0)) - 0.5) * 1.1);
+        float glint = step(0.93, seed) * pow(saturate(dot(facet, normalize(sunDir - viewRay))), 60.0);
+        lit += glint * light * lerp(1.1, 0.35, night) * (1.0 - smoothstep(5.0, 14.0, worldDist)) * (1.0 - pressed);
+    }
+
+    return lerp(col, lit, cover * 0.95);
+}
+
+// ============================================================
 // PASS 1 — Oclusao, Sombras, SSR, Fresnel, SSS, Triplanar, Shafts
 // ============================================================
 float4 PSWorldLighting(VSOut i) : SV_TARGET
@@ -717,17 +832,12 @@ float4 PSWorldLighting(VSOut i) : SV_TARGET
     float wetness = saturate(WeatherParams.w);
     float lightning = saturate(Reserved1.w);
 
-    // Neve acumulada (umidade negativa): cobre o que olha para cima, com falhas irregulares.
+    // Neve acumulada (umidade negativa).
     float snow = saturate(-WeatherParams.w);
     [branch]
     if (snow > 0.001)
-    {
-        float sn = ValueNoise(worldPos.xz * 0.45) * 0.6 + ValueNoise(worldPos.xz * 1.9) * 0.4;
-        float cover = smoothstep(0.38, 0.72, worldNormal.y + (sn - 0.5) * 0.35) * smoothstep(0.0, 0.25, snow * 1.25 - sn)
-                    * (1.0 - uiMask) * (1.0 - skinMask) * (1.0 - smoothstep(140.0, 260.0, worldDist));
-        float3 snowTint = lerp(float3(1.0, 1.0, 1.03), float3(0.58, 0.70, 1.0), night);
-        col = lerp(col, snowTint * (Luma(col) * lerp(1.5, 3.0, night) + lerp(0.22, 0.035, night)), cover * 0.94);
-    }
+        col = ApplySnow(col, sceneSRGB, i.uv, depth, worldPos, worldNormal, viewRay, worldDist, night, sunDir, ao * cs, snow,
+                        (1.0 - uiMask) * (1.0 - skinMask));
 
     if (wetness > 0.001)
     {

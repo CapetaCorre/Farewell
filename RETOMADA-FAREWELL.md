@@ -132,6 +132,8 @@ Ainda sem commit e sem número de versão novo. Arquivos novos: `src/DuplaLocal.
 - Golpe de Grimm é feito para a aura do jogador (500 a 1500). O aliado recebe seis vezes a vida, senão morre no primeiro.
 - Missões: com uma armada, `GameChallengeAction.OnActivated` não roda e as ondas de `Missoes.cs` assumem. O bloqueio só vale em sala offline ou na dupla local.
 - Neve: `WeatherParams.w` negativo no shader. Só aparece com o módulo Gráficos ligado.
+- Neve refeita depois da 2.0.0: `ApplySnow` no HLSL faz textura, relevo, brilho e sombras. `src/SnowTrail.cs` gera a máscara de personagens (t2) e o mapa de pegadas (t3). Vista em partida e no modo foto, de dia e à noite, só no Trailer Vermelho solo. Falta ver em dupla local.
+- Desempenho em 2K: medições e plano em `ARQUITETURA-OTIMIZACAO.md`.
 - Na horda, `AreAllPlayersDead` encerrava a partida antes do tempo de renascer. Com um tempo escolhido no painel, isso não acontece mais.
 - F1 a F11 já têm função em outros módulos. As teclas novas são J, K, L e N.
 

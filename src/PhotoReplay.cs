@@ -1014,6 +1014,7 @@ internal sealed class PhotoReplayManager
         if (!trackedPlayer || sourceBones == null) return null;
 
         var root = new GameObject(actorName);
+        SnowTrail.PhotoActor = root; // o boneco nao esta em gm.Entities
         root.transform.position = trackedPlayer.transform.position;
         root.transform.rotation = trackedPlayer.transform.rotation;
         root.transform.localScale = trackedPlayer.transform.lossyScale;

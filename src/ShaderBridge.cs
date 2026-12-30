@@ -69,6 +69,10 @@ internal sealed partial class ShaderBridge : IDisposable
     IntPtr cachedSrcTex, cachedSrcSrv;
     IntPtr cachedDstTex, cachedDstRtv;
     IntPtr cachedDnTex, cachedDnSrv;
+    // t2 = mascara de personagens, t3 = rastro da neve (zero fora da missao de neve)
+    readonly IntPtr[] extraPtrs = new IntPtr[2], frameExtras = new IntPtr[2], lastExtras = new IntPtr[2];
+    readonly IntPtr[] extraTex = new IntPtr[2], extraSrv = new IntPtr[2];
+    readonly IntPtr[] worldSrvs = new IntPtr[4];
     IntPtr lastSrcPtr, lastDstPtr, lastDnPtr;
     bool temporalUnavailable;
     int lastW, lastH;
@@ -93,9 +97,9 @@ internal sealed partial class ShaderBridge : IDisposable
     readonly IntPtr[] tmp1 = new IntPtr[1];
     readonly IntPtr[] compositeSrvs = new IntPtr[3];
     readonly IntPtr[] tmp2 = new IntPtr[2];
-    readonly IntPtr[] nullSrvs = new IntPtr[3];
+    readonly IntPtr[] nullSrvs = new IntPtr[4];
     readonly IntPtr[] oldRtvs = new IntPtr[1];
-    readonly IntPtr[] oldSrvs = new IntPtr[3];
+    readonly IntPtr[] oldSrvs = new IntPtr[4];
     readonly IntPtr[] oldSamps = new IntPtr[1];
     readonly IntPtr[] oldCbs = new IntPtr[1];
     readonly float[] oldBlendFactor = new float[4];
@@ -137,6 +141,14 @@ internal sealed partial class ShaderBridge : IDisposable
         }
     }
 
+    // Chamar antes de PrepareFrame.
+    public void SetSnowTextures(Texture characters, Texture trail)
+    {
+        IntPtr a = characters ? characters.GetNativeTexturePtr() : IntPtr.Zero;
+        IntPtr b = trail ? trail.GetNativeTexturePtr() : IntPtr.Zero;
+        lock (paramLock) { extraPtrs[0] = a; extraPtrs[1] = b; }
+    }
+
     public bool RequestReload()
     {
         if (disposed) return false;
@@ -162,6 +174,8 @@ internal sealed partial class ShaderBridge : IDisposable
             h = height;
             currentVP = pendingVP;
             p = pendingParams;
+            frameExtras[0] = extraPtrs[0];
+            frameExtras[1] = extraPtrs[1];
         }
 
         if (sp == IntPtr.Zero || dp == IntPtr.Zero || dnp == IntPtr.Zero || w <= 0 || h <= 0)
@@ -197,6 +211,7 @@ internal sealed partial class ShaderBridge : IDisposable
             }
 
             UpdateUnityViews(sp, dp, dnp);
+            UpdateExtraViews();
             if (cachedSrcSrv == IntPtr.Zero || cachedDstRtv == IntPtr.Zero || cachedDnSrv == IntPtr.Zero)
                 return;
 
@@ -539,6 +554,18 @@ internal sealed partial class ShaderBridge : IDisposable
         }
     }
 
+    void UpdateExtraViews()
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            if (frameExtras[i] == lastExtras[i]) continue;
+            Release(extraSrv[i]); Release(extraTex[i]);
+            extraSrv[i] = extraTex[i] = IntPtr.Zero;
+            lastExtras[i] = frameExtras[i];
+            extraSrv[i] = ResolveOrCreateSRV(frameExtras[i], out extraTex[i]);
+        }
+    }
+
     IntPtr ResolveOrCreateSRV(IntPtr unk, out IntPtr texOut)
     {
         texOut = IntPtr.Zero;
@@ -684,7 +711,7 @@ internal sealed partial class ShaderBridge : IDisposable
 
         fnVSGetShader(ctx, out oldVs, IntPtr.Zero, IntPtr.Zero);
         fnPSGetShader(ctx, out oldPs, IntPtr.Zero, IntPtr.Zero);
-        fnPSGetSRVs(ctx, 0, 3, oldSrvs);
+        fnPSGetSRVs(ctx, 0, 4, oldSrvs);
         fnPSGetSamplers(ctx, 0, 1, oldSamps);
         fnPSGetCBs(ctx, 0, 1, oldCbs);
         fnIAGetIL(ctx, out oldIl);
@@ -712,11 +739,13 @@ internal sealed partial class ShaderBridge : IDisposable
 
             ProcessTexture(ref p);
             // PASS 1: World Lighting -> rtWorldFull
-            fnPSSetSRVs(ctx, 0, 3, nullSrvs);
+            fnPSSetSRVs(ctx, 0, 4, nullSrvs);
             tmp1[0] = rtvWorld; fnOMSetRT(ctx, 1, tmp1, IntPtr.Zero);
             fnRSSetVP(ctx, 1, vpFull);
             fnPSSetShader(ctx, psWorld, IntPtr.Zero, 0);
-            tmp2[0] = cachedSrcSrv; tmp2[1] = cachedDnSrv; fnPSSetSRVs(ctx, 0, 2, tmp2);
+            worldSrvs[0] = cachedSrcSrv; worldSrvs[1] = cachedDnSrv;
+            worldSrvs[2] = extraSrv[0]; worldSrvs[3] = extraSrv[1];
+            fnPSSetSRVs(ctx, 0, 4, worldSrvs);
             fnDraw(ctx, 3, 0);
 
             IntPtr scene = p.NeuralParams.x >= 2f ? ComputeTemporal(p.NeuralParams.x >= 3f, w, h) : srvWorld;
@@ -725,7 +754,7 @@ internal sealed partial class ShaderBridge : IDisposable
             if (doBloom)
             {
                 // PASS 2: Bloom Prefilter -> rtBloomA (quarter-res)
-                fnPSSetSRVs(ctx, 0, 3, nullSrvs);
+                fnPSSetSRVs(ctx, 0, 4, nullSrvs);
                 tmp1[0] = rtvBloomA; fnOMSetRT(ctx, 1, tmp1, IntPtr.Zero);
                 fnRSSetVP(ctx, 1, vpQuarter);
                 fnPSSetShader(ctx, psPrefilter, IntPtr.Zero, 0);
@@ -733,14 +762,14 @@ internal sealed partial class ShaderBridge : IDisposable
                 fnDraw(ctx, 3, 0);
 
                 // PASS 3A: Bloom Blur H -> rtBloomB
-                fnPSSetSRVs(ctx, 0, 3, nullSrvs);
+                fnPSSetSRVs(ctx, 0, 4, nullSrvs);
                 tmp1[0] = rtvBloomB; fnOMSetRT(ctx, 1, tmp1, IntPtr.Zero);
                 fnPSSetShader(ctx, psBlurH, IntPtr.Zero, 0);
                 tmp2[0] = srvBloomA; tmp2[1] = IntPtr.Zero; fnPSSetSRVs(ctx, 0, 2, tmp2);
                 fnDraw(ctx, 3, 0);
 
                 // PASS 3B: Bloom Blur V -> rtBloomA
-                fnPSSetSRVs(ctx, 0, 3, nullSrvs);
+                fnPSSetSRVs(ctx, 0, 4, nullSrvs);
                 tmp1[0] = rtvBloomA; fnOMSetRT(ctx, 1, tmp1, IntPtr.Zero);
                 fnPSSetShader(ctx, psBlurV, IntPtr.Zero, 0);
                 tmp2[0] = srvBloomB; tmp2[1] = IntPtr.Zero; fnPSSetSRVs(ctx, 0, 2, tmp2);
@@ -748,7 +777,7 @@ internal sealed partial class ShaderBridge : IDisposable
             }
 
             // PASS 4: Composite -> cachedDstRtv (full-res)
-            fnPSSetSRVs(ctx, 0, 3, nullSrvs);
+            fnPSSetSRVs(ctx, 0, 4, nullSrvs);
             tmp1[0] = cachedDstRtv; fnOMSetRT(ctx, 1, tmp1, IntPtr.Zero);
             fnRSSetVP(ctx, 1, vpFull);
             fnPSSetShader(ctx, psComposite, IntPtr.Zero, 0);
@@ -761,12 +790,12 @@ internal sealed partial class ShaderBridge : IDisposable
         }
         finally
         {
-            fnPSSetSRVs(ctx, 0, 3, nullSrvs);
+            fnPSSetSRVs(ctx, 0, 4, nullSrvs);
             fnOMSetRT(ctx, 1, oldRtvs, oldDsv);
             if (numVp > 0) fnRSSetVP(ctx, numVp, oldVps);
             fnVSSetShader(ctx, oldVs, IntPtr.Zero, 0);
             fnPSSetShader(ctx, oldPs, IntPtr.Zero, 0);
-            fnPSSetSRVs(ctx, 0, 3, oldSrvs);
+            fnPSSetSRVs(ctx, 0, 4, oldSrvs);
             fnPSSetSamplers(ctx, 0, 1, oldSamps);
             fnPSSetCBs(ctx, 0, 1, oldCbs);
             fnIASetIL(ctx, oldIl);
@@ -777,7 +806,7 @@ internal sealed partial class ShaderBridge : IDisposable
 
             Release(oldRtvs[0]); Release(oldDsv);
             Release(oldVs); Release(oldPs);
-            Release(oldSrvs[0]); Release(oldSrvs[1]); Release(oldSrvs[2]);
+            Release(oldSrvs[0]); Release(oldSrvs[1]); Release(oldSrvs[2]); Release(oldSrvs[3]);
             Release(oldSamps[0]); Release(oldCbs[0]);
             Release(oldIl); Release(oldBs); Release(oldDs); Release(oldRs);
         }
@@ -807,6 +836,7 @@ internal sealed partial class ShaderBridge : IDisposable
         Release(cachedSrcSrv); Release(cachedSrcTex);
         Release(cachedDstRtv); Release(cachedDstTex);
         Release(cachedDnSrv); Release(cachedDnTex);
+        for (int i = 0; i < 2; i++) { Release(extraSrv[i]); Release(extraTex[i]); }
         Release(vs); Release(psWorld); ReleaseCNN(cnn); Release(psPrefilter); Release(psBlurH); Release(psBlurV); Release(psComposite);
         Release(cbuffer); Release(samplerLinear); Release(blendOpaque); Release(depthDisabled); Release(rasterCullNone);
         Release(ctx); Release(device);

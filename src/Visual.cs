@@ -540,6 +540,7 @@ internal sealed class LuzPostFX : MonoBehaviour
     ParticleSystem snowPS;
     Material snowMat;
     Texture2D snowTex;
+    SnowTrail snowTrail;
     float weatherTimer;
     bool weatherTimerInit;
     float lightningTimer = 7f;
@@ -949,6 +950,7 @@ internal sealed class LuzPostFX : MonoBehaviour
         // chuva fraca ~70 s, forte ~40 s, tempestade ~25 s. Depois da chuva, secam em ate ~2 min.
         bool snowing = Missoes.Snow;
         currentSnow = Mathf.MoveTowards(currentSnow, snowing ? 1f : 0f, dt * 0.2f);
+        if (snowing && dt <= 0f) currentSnow = 1f; // religar o visual com o jogo parado (modo foto) nao pode apagar a neve
         if (snowing) targetRain = 0f;
         currentRain = Mathf.MoveTowards(currentRain, targetRain, dt * 0.35f);
         float targetWet = targetRain > 0.05f ? Mathf.Clamp01(0.32f + targetRain * 0.68f) : 0f;
@@ -1034,6 +1036,7 @@ internal sealed class LuzPostFX : MonoBehaviour
     {
         if (initialized && cam)
             cam.depthTextureMode |= DepthTextureMode.DepthNormals;
+        if (snowTrail != null) snowTrail.BuildMask();
     }
 
     void OnRenderImage(RenderTexture src, RenderTexture dest)
@@ -1049,6 +1052,7 @@ internal sealed class LuzPostFX : MonoBehaviour
         if (bridge.IsReady) upscaler.Tick(cfg, cam, bridge);
         ShaderParams p = BuildParams(src.width, src.height);
         Matrix4x4 viewProj = cam.projectionMatrix * cam.worldToCameraMatrix;
+        UpdateSnowTrail(src.width, src.height);
         bridge.PrepareFrame(src, rtOutput, rtDepthNormals, ref p, viewProj);
         GL.IssuePluginEvent(bridge.CallbackPtr, 1);
 
@@ -1056,6 +1060,21 @@ internal sealed class LuzPostFX : MonoBehaviour
             Graphics.Blit(rtOutput, dest);
         else
             Graphics.Blit(src, dest);
+    }
+
+    void UpdateSnowTrail(int w, int h)
+    {
+        if (currentSnow <= 0.001f)
+        {
+            if (snowTrail == null) return;
+            snowTrail.Dispose();
+            snowTrail = null;
+            bridge.SetSnowTextures(null, null);
+            return;
+        }
+        if (snowTrail == null) snowTrail = new SnowTrail();
+        snowTrail.Update(cam, w, h, Time.deltaTime);
+        bridge.SetSnowTextures(snowTrail.Mask, snowTrail.Trail);
     }
 
     ShaderParams BuildParams(int w, int h)
@@ -1152,6 +1171,7 @@ internal sealed class LuzPostFX : MonoBehaviour
         if (farRainObj) { UnityEngine.Object.Destroy(farRainObj); farRainObj = null; farRainPS = null; }
         if (mistObj) { UnityEngine.Object.Destroy(mistObj); mistObj = null; mistPS = null; }
         if (splashObj) { UnityEngine.Object.Destroy(splashObj); splashObj = null; splashPS = null; }
+        if (snowTrail != null) { snowTrail.Dispose(); snowTrail = null; }
         if (snowObj) { UnityEngine.Object.Destroy(snowObj); snowObj = null; snowPS = null; }
         if (snowMat) { UnityEngine.Object.Destroy(snowMat); snowMat = null; }
         if (snowTex) { UnityEngine.Object.Destroy(snowTex); snowTex = null; }
