@@ -122,13 +122,24 @@ namespace FarewellImporter
         public bool Used;        // algum vertice usa este osso
     }
 
+    internal sealed class TextureRef
+    {
+        public byte[] Bytes;    // imagem embutida
+        public string Path;     // ou arquivo externo, dentro da pasta do modelo
+        public byte[] Read() { return Bytes ?? Files.Read(Path); }
+    }
+
+    /// Auto: o formato nao diz, entao a propria textura decide.
+    internal enum AlphaKind { Auto = -1, Opaque = 0, Cutout = 1, Blend = 2 }
+
     internal sealed class ModelMaterial
     {
         public string Name = "Material";
-        public byte[] ImageBytes;     // imagem embutida
-        public string ImagePath;      // ou arquivo externo, dentro da pasta do modelo
-        public byte[] EmissionBytes;
-        public string EmissionPath;
+        public TextureRef Color, Normal, Emission;
+        public double EmR, EmG, EmB;          // brilho em sRGB; multiplica a textura de brilho
+        public AlphaKind Alpha = AlphaKind.Auto;
+        public double Cutoff = .5;
+        public bool DoubleSided;
         public double R = 1, G = 1, B = 1;   // cor base ja em sRGB
         public string MissingTexture;
     }
@@ -343,10 +354,14 @@ namespace FarewellImporter
             catch (EndOfStreamException) { throw Corrupt(); }
             catch (InvalidDataException) { throw Corrupt(); }
             catch (InvalidCastException) { throw Corrupt(); }
-            catch (FormatException) { throw Corrupt(); }
             catch (OverflowException) { throw Corrupt(); }
             catch (KeyNotFoundException) { throw Corrupt(); }
-            catch (InvalidOperationException) { throw Corrupt(); }   // JSON quebrado
+            catch (InvalidOperationException) { throw Corrupt(); }
+            catch (System.Text.Json.JsonException) { throw Corrupt(); }
+            catch (SharpGLTF.Validation.ModelException) { throw Corrupt(); }
+            catch (NotImplementedException) { throw Corrupt(); }
+            catch (NotSupportedException) { throw Corrupt(); }
+            catch (FormatException) { throw Corrupt(); }
             catch (NullReferenceException) { throw Corrupt(); }
             return m;
         }

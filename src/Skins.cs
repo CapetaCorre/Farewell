@@ -103,6 +103,8 @@ internal sealed partial class SkinManager
         public string MeshStats;
         public long EstimatedBytes;
         public int LastUsedTick;
+        public SkinPackageFile.MaterialDef[] FwmMaterials; // so em pacote .fwm
+        public Texture2D[] FwmTextures;
     }
 
     internal sealed class PlayableCloneTemplate
@@ -206,6 +208,8 @@ internal sealed partial class SkinManager
         public Vector2[] UVs;
         public BoneWeight[] BoneWeights;
         public int[] Triangles;
+        public Vector4[] Tangents;   // so em pacote .fwm com normal map
+        public int FwmMaterial = -1;
     }
 
     sealed class ValidatedObjPlan
@@ -228,6 +232,8 @@ internal sealed partial class SkinManager
         public int EssentialRequired;
         public string MeshStats;
         public string Diagnostics;
+        public SkinPackageFile.MaterialDef[] FwmMaterials;
+        public Texture2D[] FwmTextures;
     }
 
     struct DedupKey : IEquatable<DedupKey>
@@ -490,6 +496,14 @@ internal sealed partial class SkinManager
         entry.HasModWeaponVariant = File.Exists(noWepObjPath);
         if (hasObj)
             entry.Kind = hasWeights ? SkinKind.SkinnedModel : SkinKind.StaticModel;
+        SkinPackageFile fwm = TryReadFwmHeader(folder);
+        if (fwm != null)
+        {
+            hasObj = true;
+            hasWeights = false; // o personagem do pacote vem do skin.ini
+            entry.Kind = fwm.Skinned ? SkinKind.SkinnedModel : SkinKind.StaticModel;
+            entry.HasModWeaponVariant = File.Exists(FwmPath(folder, true));
+        }
 
         // Inferencia inicial pelo nome da pasta ou header de weights.txt
         for (int i = 0; i < KnownCharacters.Length; i++)
@@ -787,7 +801,10 @@ internal sealed partial class SkinManager
         }
 
         string[] boneNames;
-        if (!TryReadWeightsHeader(Path.Combine(entry.FolderPath, "weights.txt"), out boneNames) || boneNames == null || boneNames.Length < 2)
+        SkinPackageFile fwm = TryReadFwmHeader(entry.FolderPath);
+        if (fwm != null)
+            boneNames = fwm.BoneNames;
+        else if (!TryReadWeightsHeader(Path.Combine(entry.FolderPath, "weights.txt"), out boneNames) || boneNames == null || boneNames.Length < 2)
         {
             status = SkinCompatStatus.Incompatible;
             note = "weights.txt ausente ou com menos de 2 ossos.";
@@ -957,6 +974,16 @@ internal sealed partial class SkinManager
 
         try
         {
+            // Skin do importador: vale o codigo do arquivo original, igual nos dois PCs mesmo com outra
+            // qualidade de textura ou outro anims.ini
+            SkinPackageFile fwm = TryReadFwmHeader(folder);
+            if (fwm != null && fwm.SyncId.Length >= 8)
+            {
+                string sync = fwm.SyncId.Substring(0, 8).ToUpperInvariant();
+                s_hashCache[skinId] = sync;
+                return sync;
+            }
+
             // FNV-1a 32-bit ultra-rapido sobre metadados + amostras dos arquivos essenciais (model.obj, weights.txt, bones.txt, skin.ini, *.png)
             uint h = 2166136261u;
             string[] files = Directory.GetFiles(folder);
@@ -1080,7 +1107,8 @@ internal sealed partial class SkinManager
         if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
             return null;
 
-        string noWepObjPath = Path.Combine(folder, "model_no_weapon.obj");
+        bool hasFwm = File.Exists(FwmPath(folder, false));
+        string noWepObjPath = hasFwm ? FwmPath(folder, true) : Path.Combine(folder, "model_no_weapon.obj");
         bool actualNoWep = useNoWeaponVariant && File.Exists(noWepObjPath);
         string cacheKey = actualNoWep ? (skinId + "|nobat") : skinId;
 
@@ -1109,7 +1137,14 @@ internal sealed partial class SkinManager
             OwnedTextures = new List<Texture2D>()
         };
 
-        if (hasObj)
+        if (hasFwm)
+        {
+            hasObj = true;
+            if (!LoadFwmInto(pkg, FwmPath(folder, actualNoWep), entry != null && entry.Kind == SkinKind.StaticModel, basePkg))
+                return null;
+            if (pkg.Kind == SkinKind.StaticModel) pkg.SharedStaticMeshes = BuildSharedStaticMeshes(pkg.Parts, cacheKey);
+        }
+        else if (hasObj)
         {
             string noWepWeights = Path.Combine(folder, "weights_no_weapon.txt");
             string weightsPath = (actualNoWep && File.Exists(noWepWeights)) ? noWepWeights : Path.Combine(folder, "weights.txt");
@@ -1148,19 +1183,7 @@ internal sealed partial class SkinManager
 
             if (explicitStatic)
             {
-                pkg.SharedStaticMeshes = new Mesh[parts.Count];
-                for (int i = 0; i < parts.Count; i++)
-                {
-                    var m = new Mesh();
-                    m.name = "LuzCachedStatic_" + cacheKey + "_" + i;
-                    m.vertices = parts[i].Vertices;
-                    m.normals = parts[i].Normals;
-                    m.uv = parts[i].UVs;
-                    m.triangles = parts[i].Triangles;
-                    m.RecalculateBounds();
-                    m.hideFlags = HideFlags.HideAndDontSave;
-                    pkg.SharedStaticMeshes[i] = m;
-                }
+                pkg.SharedStaticMeshes = BuildSharedStaticMeshes(parts, cacheKey);
             }
         }
         else
@@ -1168,7 +1191,11 @@ internal sealed partial class SkinManager
             pkg.Kind = SkinKind.TextureOverride;
         }
 
-        if (basePkg != null && basePkg.TexByName != null)
+        if (hasFwm)
+        {
+            pkg.Tint = TryLoadTint(Path.Combine(folder, "tint.txt"));
+        }
+        else if (basePkg != null && basePkg.TexByName != null)
         {
             pkg.TexByName = basePkg.TexByName;
             pkg.Tint = basePkg.Tint;
@@ -1202,6 +1229,25 @@ internal sealed partial class SkinManager
         return pkg;
     }
 
+    static Mesh[] BuildSharedStaticMeshes(List<ObjSubmeshData> parts, string cacheKey)
+    {
+        var meshes = new Mesh[parts.Count];
+        for (int i = 0; i < parts.Count; i++)
+        {
+            var m = new Mesh();
+            m.name = "LuzCachedStatic_" + cacheKey + "_" + i;
+            m.vertices = parts[i].Vertices;
+            m.normals = parts[i].Normals;
+            m.uv = parts[i].UVs;
+            if (parts[i].Tangents != null) m.tangents = parts[i].Tangents;
+            m.triangles = parts[i].Triangles;
+            m.RecalculateBounds();
+            m.hideFlags = HideFlags.HideAndDontSave;
+            meshes[i] = m;
+        }
+        return meshes;
+    }
+
     static long EstimatePrewarmBytes(PrewarmedSkinPackage pkg)
     {
         long bytes = 0;
@@ -1211,7 +1257,10 @@ internal sealed partial class SkinManager
             {
                 Texture2D t = pkg.OwnedTextures[i];
                 if (t != null)
-                    bytes += ((long)t.width * t.height * 4L * 4L) / 3L;
+                {
+                    long full = ((long)t.width * t.height * 4L * 4L) / 3L;
+                    bytes += t.format == TextureFormat.DXT1 ? full / 8L : t.format == TextureFormat.DXT5 ? full / 4L : full;
+                }
             }
         }
         if (pkg.Parts != null)
@@ -1220,7 +1269,7 @@ internal sealed partial class SkinManager
             {
                 ObjSubmeshData part = pkg.Parts[i];
                 if (part == null) continue;
-                if (part.Vertices != null) bytes += part.Vertices.Length * 48L;
+                if (part.Vertices != null) bytes += part.Vertices.Length * (part.Tangents != null ? 64L : 48L);
                 if (part.Triangles != null) bytes += part.Triangles.Length * 4L;
             }
         }
@@ -2836,7 +2885,9 @@ internal sealed partial class SkinManager
                 Kind = SkinKind.StaticModel,
                 Parts = pkg.Parts,
                 SharedStaticMeshes = pkg.SharedStaticMeshes,
-                MeshStats = pkg.MeshStats
+                MeshStats = pkg.MeshStats,
+                FwmMaterials = pkg.FwmMaterials,
+                FwmTextures = pkg.FwmTextures
             };
             error = null;
             List<Renderer> bodyR, weaponR;
@@ -2853,6 +2904,8 @@ internal sealed partial class SkinManager
             plan.Kind = SkinKind.SkinnedModel;
             plan.Parts = pkg.Parts;
             plan.MeshStats = pkg.MeshStats;
+            plan.FwmMaterials = pkg.FwmMaterials;
+            plan.FwmTextures = pkg.FwmTextures;
         }
         return ok;
     }
@@ -3166,14 +3219,25 @@ internal sealed partial class SkinManager
         }
 
         // 5b) Caso OBJ Skinned ou Static (usa SharedStaticMeshes do Pre-Cache se estatico!)
-        Material defaultMat = BuildCustomSkinMaterial(fallbackMain, fallbackNormal, fallbackEmission, tint);
+        Material[] fwmMats = null;
+        if (plan.FwmMaterials != null)
+        {
+            fwmMats = new Material[plan.FwmMaterials.Length];
+            for (int i = 0; i < fwmMats.Length; i++)
+                fwmMats[i] = BuildFwmMaterial(plan.FwmMaterials[i], plan.FwmTextures, tint);
+        }
+        Material defaultMat = fwmMats != null ? null : BuildCustomSkinMaterial(fallbackMain, fallbackNormal, fallbackEmission, tint);
         var matBySubmesh = new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < plan.Parts.Count; i++)
         {
             ObjSubmeshData sub = plan.Parts[i];
             Material partMat = defaultMat;
-            if (!string.IsNullOrEmpty(sub.MaterialName) && texByName != null)
+            if (fwmMats != null)
+            {
+                partMat = fwmMats[sub.FwmMaterial];
+            }
+            else if (!string.IsNullOrEmpty(sub.MaterialName) && texByName != null)
             {
                 if (!matBySubmesh.TryGetValue(sub.MaterialName, out partMat))
                 {
@@ -3200,6 +3264,7 @@ internal sealed partial class SkinManager
                 mesh.vertices = sub.Vertices;
                 mesh.normals = sub.Normals;
                 mesh.uv = sub.UVs;
+                if (sub.Tangents != null) mesh.tangents = sub.Tangents;
                 mesh.boneWeights = sub.BoneWeights;
                 mesh.bindposes = bindPoses;
                 mesh.triangles = sub.Triangles;
@@ -3225,6 +3290,7 @@ internal sealed partial class SkinManager
                     staticMesh.vertices = sub.Vertices;
                     staticMesh.normals = sub.Normals;
                     staticMesh.uv = sub.UVs;
+                    if (sub.Tangents != null) staticMesh.tangents = sub.Tangents;
                     staticMesh.triangles = sub.Triangles;
                     staticMesh.RecalculateBounds();
                     loadedMeshes.Add(staticMesh);
@@ -3283,6 +3349,8 @@ internal sealed partial class SkinManager
         if (emissionTex != null && mat.HasProperty("_EmissionMap"))
         {
             mat.SetTexture("_EmissionMap", emissionTex);
+            // A cor de brilho comeca preta no Standard e apagava o mapa
+            if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", Color.white);
             mat.EnableKeyword("_EMISSION");
         }
         if (tint.HasValue && mat.HasProperty("_Color")) mat.color = tint.Value;

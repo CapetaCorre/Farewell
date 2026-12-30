@@ -32,3 +32,6 @@ tools/
 Farewell.svg
 
 tools/__pycache__/
+
+# Saida do importador
+importer/build/

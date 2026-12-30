@@ -11,13 +11,17 @@ namespace FarewellImporter
         public string Input, Name, Character = "Any", Mode = "auto";
         public double Height, Yaw;       // Height 0 = altura da personagem
         public bool HideWeapon;
+        public int MaxTexture = 2048, MaxTriangles;                 // MaxTriangles 0 = nao reduz
+        public List<string> RemoveMaterials = new List<string>();   // somem da skin
+        public List<string> WeaponMaterials = new List<string>();   // so existem na versao com arma
         public IDictionary<string, string> BoneMap;
     }
 
     internal sealed class Result
     {
         public string SkinId, Folder, Method, Mode;
-        public int Vertices, Triangles;
+        public int Vertices, Triangles, SourceTriangles, Textures;
+        public Pixels Preview;
         public readonly List<string> Warnings = new List<string>();
         public readonly string[] Bones = new string[Slots.Count];
     }
@@ -52,6 +56,7 @@ namespace FarewellImporter
             display = display.Replace('\r', ' ').Replace('\n', ' ');
 
             Model m = ModelLoader.Load(o.Input);
+            RemoveMaterials(m, o.RemoveMaterials);
             var res = new Result { SkinId = SkinId(display) };
             Rig rig = null;
             int[] boneToSlot = null;
@@ -91,13 +96,66 @@ namespace FarewellImporter
                 for (int s = 0; s < Slots.Count; s++) res.Bones[s] = rig.Source[s] >= 0 ? m.Bones[rig.Source[s]].Name : null;
             }
             res.Mode = w != null ? "skinned" : "static";
-            foreach (ModelMaterial mat in m.Materials)
-                if (mat.MissingTexture != null) m.Warn("Não encontrei a textura '" + mat.MissingTexture + "' do material '" + mat.Name + "'. Deixe as texturas na pasta do modelo.");
+            for (int i = 0; i < m.Materials.Count; i++)
+            {
+                ModelMaterial mat = m.Materials[i];
+                if (mat.MissingTexture != null && m.TriMaterial.Contains(i)) m.Warn("Não encontrei a textura '" + mat.MissingTexture + "' do material '" + mat.Name + "'. Deixe as texturas na pasta do modelo.");
+            }
 
             res.Folder = Path.Combine(outRoot, res.SkinId);
-            SkinWriter.Write(m, rig, w, res, display, Characters[who], o.HideWeapon);
+            SkinWriter.Write(m, rig, w, res, o, display, Characters[who]);
             res.Warnings.AddRange(m.Warnings);
             return res;
+        }
+
+        public static bool[] Pick(Model m, List<string> names)
+        {
+            var hit = new bool[m.Materials.Count];
+            foreach (string n in names)
+            {
+                bool any = false;
+                for (int i = 0; i < hit.Length; i++) if (m.Materials[i].Name.Equals(n, StringComparison.OrdinalIgnoreCase)) hit[i] = any = true;
+                if (!any) throw new ImportException("O modelo não tem o material '" + n + "'. Use --list-materials para ver os nomes.");
+            }
+            return hit;
+        }
+
+        static void RemoveMaterials(Model m, List<string> names)
+        {
+            if (names.Count == 0) return;
+            bool[] gone = Pick(m, names);
+            int o = 0;
+            for (int t = 0; t < m.TriMaterial.Count; t++)
+            {
+                if (gone[m.TriMaterial[t]]) continue;
+                for (int k = 0; k < 3; k++) m.Corners[o * 3 + k] = m.Corners[t * 3 + k];
+                m.TriMaterial[o++] = m.TriMaterial[t];
+            }
+            if (o == 0) throw new ImportException("Não sobrou nenhuma parte do modelo depois de tirar os materiais.");
+            m.Corners.RemoveRange(o * 3, m.Corners.Count - o * 3);
+            m.TriMaterial.RemoveRange(o, m.TriMaterial.Count - o);
+        }
+
+        /// Topo da cabeca pelo meio do cranio. Orelhas altas, chifres e cabelo espetado nao encolhem o corpo.
+        static double HeadTop(Model m, Rig rig, int[] boneToSlot, double max)
+        {
+            var head = new List<V3>();
+            for (int i = 0; i < m.Positions.Count; i++)
+            {
+                if (m.Weights[i] == null) continue;
+                double s = 0;
+                foreach (Influence f in m.Weights[i]) if (boneToSlot[f.Bone] == Slots.Head) s += f.Weight;
+                if (s > .5) head.Add(m.Positions[i]);
+            }
+            V3 c = rig.Heads[Slots.Head];
+            if (head.Count < 30) return max;
+            var side = new List<double>();
+            foreach (V3 p in head) side.Add(Math.Abs(p.X - c.X));
+            side.Sort();
+            double half = side[side.Count * 9 / 10] * .35, top = double.MinValue;
+            int n = 0;
+            foreach (V3 p in head) if (Math.Abs(p.X - c.X) <= half) { top = Math.Max(top, p.Y); n++; }
+            return n >= 8 && top > c.Y ? top : max;
         }
 
         static void Turn(Model m, Rig rig, Mat r)
@@ -132,7 +190,7 @@ namespace FarewellImporter
         {
             V3 min, max;
             m.Bounds(out min, out max);
-            double floor = min.Y, cx = (min.X + max.X) / 2, cz = (min.Z + max.Z) / 2;
+            double floor = min.Y, top = max.Y, cx = (min.X + max.X) / 2, cz = (min.Z + max.Z) / 2;
             if (rig != null)
             {
                 double feet = 1e30;
@@ -148,6 +206,7 @@ namespace FarewellImporter
                 if (feet < 1e29) floor = feet;
                 V3 hips = V3.Lerp(rig.Heads[Slots.LegL], rig.Heads[Slots.LegR], .5);
                 cx = hips.X; cz = hips.Z;
+                top = HeadTop(m, rig, boneToSlot, max.Y);
             }
             else
             {
@@ -156,7 +215,7 @@ namespace FarewellImporter
                 foreach (V3 p in m.Positions) if (p.Y < lim) { x0 = Math.Min(x0, p.X); x1 = Math.Max(x1, p.X); sz += p.Z; n++; }
                 if (n > 8) { cx = (x0 + x1) / 2; cz = sz / n; }
             }
-            double height = max.Y - floor;
+            double height = top - floor;
             if (!(height > 1e-9)) throw new ImportException("O modelo não tem altura. Confira se ele está em pé.");
             double k = target / height;
             Mat place = Mat.Scale(new V3(k, k, k)) * Mat.Translate(new V3(-cx, -floor, -cz));

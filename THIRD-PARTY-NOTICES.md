@@ -43,6 +43,19 @@ Pendência antes de publicar uma release: copiar os arquivos LICENSE originais d
 - Origem: https://github.com/xinntao/Real-ESRGAN
 - Não confirmado: a página do projeto não traz uma licença separada para os arquivos de pesos. Aqui eles são tratados como cobertos pela BSD-3-Clause do repositório, mas isso precisa ser conferido antes de distribuir os pesos ou texturas geradas com eles.
 
+## Farewell Importer
+
+O `FarewellImporter.exe` é um programa separado e leva estes componentes. As licenças foram conferidas em 30/12/2026.
+
+- .NET 10 e Windows Forms (Microsoft): MIT. https://github.com/dotnet/runtime
+- SharpGLTF 1.0.7: MIT. https://github.com/vpenades/SharpGLTF
+- BCnEncoder.Net 2.3.0: MIT ou Unlicense. https://github.com/Nominom/BCnEncoder.NET
+- StbImageSharp 2.30.16 e StbImageWriteSharp 1.16.7: domínio público (Unlicense) ou MIT no primeiro, domínio público no segundo. https://github.com/StbSharp
+- CommunityToolkit.HighPerformance 8.4: MIT. https://github.com/CommunityToolkit/dotnet
+- ufbx 0.25.0: MIT ou domínio público. Fonte e licença em `importer/native/third_party/ufbx`. https://github.com/ufbx/ufbx
+- meshoptimizer 1.0: MIT. Fonte e licença em `importer/native/third_party/meshoptimizer`. https://github.com/zeux/meshoptimizer
+- MikkTSpace: zlib, no início do próprio código-fonte em `importer/native/third_party/mikktspace`. https://github.com/mmikk/MikkTSpace
+
 ## O que não é distribuído aqui
 
 - RWBY: Grimm Eclipse e os arquivos do jogo pertencem aos seus donos. Nenhum arquivo do jogo, da Unity ou da Steam faz parte deste repositório ou do pacote.

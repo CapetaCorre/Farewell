@@ -85,12 +85,14 @@ namespace FarewellImporter
                     string[] c = val.Split(Blank, StringSplitOptions.RemoveEmptyEntries);
                     if (c.Length >= 3) { cur.R = Files.Num(c[0]); cur.G = Files.Num(c[1]); cur.B = Files.Num(c[2]); }
                 }
-                else if (key == "map_kd" || key == "map_ke")
+                else if (key == "map_kd" || key == "map_ke" || key == "norm")
                 {
                     // As opcoes (-s 1 1 1) vem antes do nome; tenta o texto inteiro e depois a ultima palavra
                     string tex = Files.FindTexture(path, val) ?? Files.FindTexture(path, val.Substring(val.LastIndexOfAny(Blank) + 1));
-                    if (key == "map_ke") cur.EmissionPath = tex;
-                    else { cur.ImagePath = tex; if (tex == null) cur.MissingTexture = val; else cur.R = cur.G = cur.B = 1; }
+                    TextureRef t = tex == null ? null : new TextureRef { Path = tex };
+                    if (key == "norm") cur.Normal = t;
+                    else if (key == "map_ke") { cur.Emission = t; cur.EmR = cur.EmG = cur.EmB = 1; }
+                    else { cur.Color = t; if (tex == null) cur.MissingTexture = val; else cur.R = cur.G = cur.B = 1; }
                 }
             }
         }
@@ -243,15 +245,17 @@ namespace FarewellImporter
                     string name = Text(r, enc); Text(r, enc);
                     var mat = new ModelMaterial { Name = name, R = r.ReadSingle(), G = r.ReadSingle(), B = r.ReadSingle() };
                     double alpha = r.ReadSingle();
-                    r.ReadBytes(16 + 12 + 1 + 16 + 4);
+                    r.ReadBytes(16 + 12);
+                    mat.DoubleSided = (r.ReadByte() & 1) != 0;
+                    r.ReadBytes(16 + 4);
                     int t = Idx(r, ts); Idx(r, ts); r.ReadByte();
                     if (r.ReadByte() == 0) Idx(r, ts); else r.ReadByte();
                     Text(r, enc);
                     int count = r.ReadInt32() / 3;
                     if (t >= 0 && t < tex.Length)
                     {
-                        mat.ImagePath = Files.FindTexture(path, tex[t]);
-                        if (mat.ImagePath == null) mat.MissingTexture = tex[t]; else mat.R = mat.G = mat.B = 1;
+                        string file = Files.FindTexture(path, tex[t]);
+                        if (file == null) mat.MissingTexture = tex[t]; else { mat.Color = new TextureRef { Path = file }; mat.R = mat.G = mat.B = 1; }
                     }
                     m.Materials.Add(mat);
                     for (int f = 0; f < count; f++, face++)

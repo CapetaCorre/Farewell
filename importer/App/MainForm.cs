@@ -17,7 +17,7 @@ namespace FarewellImporter
 
         public MainForm(string initial)
         {
-            Text = "Farewell Importer " + Program.Version;
+            Text = "Farewell Importer " + Cli.Version;
             Font = SystemFonts.MessageBoxFont;
             AutoScaleMode = AutoScaleMode.Font;
             ClientSize = new Size(720, 520);
@@ -131,7 +131,7 @@ namespace FarewellImporter
                 return;
             }
             var r = (Result)e.Result;
-            log.Text = (Program.Summary(r) + "\n\nPronto. No jogo: Insert > Skins > Recarregar Lista.").Replace("\r\n", "\n").Replace("\n", "\r\n");
+            log.Text = (Cli.Summary(r) + "\n\nPronto. No jogo: Insert > Skins > Recarregar Lista.").Replace("\r\n", "\n").Replace("\n", "\r\n");
             Image old = picture.Image;
             using (var ms = new MemoryStream(File.ReadAllBytes(Path.Combine(r.Folder, "preview.png")))) using (Image i = Image.FromStream(ms)) picture.Image = new Bitmap(i);
             if (old != null) old.Dispose();

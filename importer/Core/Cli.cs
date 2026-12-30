@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Web.Script.Serialization;
-using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace FarewellImporter
@@ -23,6 +21,7 @@ namespace FarewellImporter
         public static string Find()
         {
             var roots = new List<string>();
+            if (!OperatingSystem.IsWindows()) return null;
             try
             {
                 foreach (string key in new[] { @"HKEY_CURRENT_USER\Software\Valve\Steam", @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam" })
@@ -83,13 +82,11 @@ namespace FarewellImporter
         }
     }
 
-    internal static class Program
+    internal static class Cli
     {
-        public const string Version = "0.1.0";
+        public const string Version = "0.2.0";
 
-        [DllImport("kernel32.dll")] static extern bool AttachConsole(int pid);
-
-        const string Usage =
+        public const string Usage =
             "Farewell Importer " + Version + "\n\n" +
             "FarewellImporter.exe                       abre a janela\n" +
             "FarewellImporter.exe <modelo>              abre a janela com o modelo\n" +
@@ -102,20 +99,15 @@ namespace FarewellImporter
             "  --yaw <graus>            gira o modelo, por exemplo 180\n" +
             "  --bone-map <json>        {\"head\": \"NomeDoOsso\", ...}\n" +
             "  --hide-weapon            esconde a arma original\n" +
-            "  --list-bones             só lista os ossos do modelo";
+            "  --max-texture <n>        lado máximo das texturas: 512, 1024 ou 2048 (padrão)\n" +
+            "  --max-triangles <n>      reduz a malha até perto deste número\n" +
+            "  --remove-materials <a,b> tira estas partes da skin\n" +
+            "  --weapon-materials <a,b> partes da arma do modelo; cria também a versão sem arma\n" +
+            "  --list-bones             só lista os ossos do modelo\n" +
+            "  --list-materials         só lista os materiais do modelo";
 
-        [STAThread]
-        static int Main(string[] args)
+        public static int Run(string[] args)
         {
-            if (args.Length == 0 || (args.Length == 1 && !args[0].StartsWith("-")))
-            {
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new MainForm(args.Length == 1 ? args[0] : null));
-                return 0;
-            }
-            try { if (Environment.OSVersion.Platform == PlatformID.Win32NT) AttachConsole(-1); }
-            catch (EntryPointNotFoundException) { }
             try { return Command(args); }
             catch (ImportException e) { Console.Error.WriteLine("ERRO: " + e.Message); return 1; }
             catch (IOException e) { Console.Error.WriteLine("ERRO: " + e.Message); return 1; }
@@ -127,7 +119,7 @@ namespace FarewellImporter
         {
             var o = new Options();
             string outDir = null, game = null;
-            bool install = false, replace = false, list = false;
+            bool install = false, replace = false, list = false, listMaterials = false;
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i];
@@ -145,10 +137,14 @@ namespace FarewellImporter
                     case "--yaw": o.Yaw = Files.Num(next()); break;
                     case "--hide-weapon": o.HideWeapon = true; break;
                     case "--list-bones": list = true; break;
+                    case "--list-materials": listMaterials = true; break;
+                    case "--max-texture": o.MaxTexture = (int)Files.Num(next()); if (o.MaxTexture != 512 && o.MaxTexture != 1024 && o.MaxTexture != 2048) throw new ImportException("Use 512, 1024 ou 2048 em --max-texture."); break;
+                    case "--max-triangles": o.MaxTriangles = (int)Files.Num(next()); if (o.MaxTriangles < 500) throw new ImportException("Use pelo menos 500 em --max-triangles."); break;
+                    case "--remove-materials": o.RemoveMaterials.AddRange(next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)); break;
+                    case "--weapon-materials": o.WeaponMaterials.AddRange(next().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)); break;
                     case "--bone-map":
-                        try { o.BoneMap = new JavaScriptSerializer().Deserialize<Dictionary<string, string>>(File.ReadAllText(next())); }
-                        catch (ArgumentException) { throw new ImportException("O mapa de ossos não é um JSON válido."); }
-                        catch (InvalidOperationException) { throw new ImportException("O mapa de ossos não é um JSON válido."); }
+                        try { o.BoneMap = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(next())); }
+                        catch (JsonException) { throw new ImportException("O mapa de ossos não é um JSON válido."); }
                         break;
                     case "--help": case "-h": case "/?": Console.WriteLine(Usage); return 0;
                     default:
@@ -160,6 +156,17 @@ namespace FarewellImporter
             if (list)
             {
                 foreach (Bone b in ModelLoader.Load(o.Input).Bones) Console.WriteLine(b.Name);
+                return 0;
+            }
+            if (listMaterials)
+            {
+                Model m = ModelLoader.Load(o.Input);
+                for (int i = 0; i < m.Materials.Count; i++)
+                {
+                    int n = 0;
+                    foreach (int t in m.TriMaterial) if (t == i) n++;
+                    if (n > 0) Console.WriteLine(m.Materials[i].Name + " (" + n + " triângulos)");
+                }
                 return 0;
             }
             Result r;
@@ -180,7 +187,7 @@ namespace FarewellImporter
             var sb = new StringBuilder();
             int found = 0;
             foreach (string b in r.Bones) if (b != null) found++;
-            sb.AppendLine("Skin: " + r.SkinId + " (" + r.Vertices + " vértices, " + r.Triangles + " triângulos)");
+            sb.AppendLine("Skin: " + r.SkinId + " (" + r.Vertices + " vértices, " + r.Triangles + " triângulos, " + r.Textures + " texturas)");
             if (r.Mode == "static") sb.AppendLine("Ossos: nenhum. O modelo fica parado, sem animação.");
             else if (found > 0) sb.AppendLine("Ossos: " + found + " de " + Slots.Count + " encontrados por " + r.Method);
             else sb.AppendLine("Ossos: " + Slots.Count + " " + r.Method);
