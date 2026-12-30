@@ -360,6 +360,8 @@ public sealed class Farewell : MonoBehaviour
         photo.DodgeTrailDuration = cfg.DodgeTrailDuration;
     }
 
+    void OnApplicationFocus(bool focused) { ShaderBridge.InvalidateNativePointers(); }
+
     void OnApplicationQuit()
     {
         FlushConfig();

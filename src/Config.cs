@@ -257,7 +257,7 @@ internal sealed class LuzConfig
                 "EnableWetReflection=" + EnableWetReflection,
                 "Wetness=" + Wetness.ToString("F3", inv),
                 "WeatherAuto=" + WeatherAuto,
-                "WeatherMode=" + WeatherMode,
+                "WeatherMode=" + (WeatherAuto ? 0 : WeatherMode), // no automatico quem escolhe e o jogo, nao o arquivo
                 "RainMinMinutes=" + RainMinMinutes.ToString("F2", inv),
                 "RainMaxMinutes=" + RainMaxMinutes.ToString("F2", inv),
                 "RainParticles=" + RainParticles,

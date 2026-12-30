@@ -154,25 +154,70 @@ internal sealed partial class ShaderBridge : IDisposable
 
     // GetNativeTexturePtr faz o thread principal esperar o de desenho esvaziar a fila. Pedir o ponteiro de
     // cada textura em todo quadro desfazia o ganho do desenho em paralelo, entao ele fica guardado.
-    // Se a Unity trocar a textura por baixo do mesmo objeto, a revalidacao percebe e volta a pedir sempre.
-    sealed class NativeRef { public IntPtr Ptr; public int Uses, NextCheck; public bool Unstable; }
-    const int NativeRecheckFrames = 900;
+    // A Unity pode refazer a textura por baixo do mesmo objeto (tela cheia, resolucao, antisserrilhado, troca de
+    // mapa, voltar do Alt+Tab): nesses casos volta a pedir por um tempo. A referencia COM guardada garante que
+    // um ponteiro velho nunca aponte para memoria liberada; se escapar algum caso, a conferencia periodica corrige.
+    sealed class NativeRef { public IntPtr Ptr; public int LastUse, NextCheck; public bool Unstable; }
+    const int NativeRecheckFrames = 120, NativeSettleFrames = 90, NativeIdleFrames = 240;
     readonly System.Collections.Generic.Dictionary<int, NativeRef> nativeRefs = new System.Collections.Generic.Dictionary<int, NativeRef>();
+    readonly System.Collections.Generic.List<int> nativeDrop = new System.Collections.Generic.List<int>();
+    static int nativeEpoch;
+    int seenEpoch, screenState, settleUntil, nextNativePrune;
+
+    // O jogo ganhou ou perdeu o foco: em tela cheia a Unity pode ter refeito as texturas.
+    public static void InvalidateNativePointers() { nativeEpoch++; }
+
+    void CheckNativeState()
+    {
+        int frame = Time.frameCount;
+        int state = Screen.width * 31 + Screen.height;
+        state = state * 31 + (Screen.fullScreen ? 1 : 0);
+        state = state * 31 + QualitySettings.antiAliasing;
+        state = state * 31 + QualitySettings.GetQualityLevel();
+        state = state * 31 + UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetHashCode();
+        if (state != screenState || seenEpoch != nativeEpoch)
+        {
+            screenState = state;
+            seenEpoch = nativeEpoch;
+            settleUntil = frame + NativeSettleFrames;
+            ReleaseNativeRefs();
+        }
+        else if (frame >= nextNativePrune)
+        {
+            // Nao segura a memoria de video de texturas que sairam de uso.
+            nextNativePrune = frame + NativeIdleFrames;
+            nativeDrop.Clear();
+            foreach (var kv in nativeRefs) if (frame - kv.Value.LastUse > NativeIdleFrames) nativeDrop.Add(kv.Key);
+            for (int i = 0; i < nativeDrop.Count; i++) { Release(nativeRefs[nativeDrop[i]].Ptr); nativeRefs.Remove(nativeDrop[i]); }
+        }
+    }
+
+    void ReleaseNativeRefs()
+    {
+        foreach (NativeRef r in nativeRefs.Values) Release(r.Ptr);
+        nativeRefs.Clear();
+    }
 
     IntPtr NativePtr(Texture t)
     {
         int id = t.GetInstanceID(), frame = Time.frameCount;
+        if (frame < settleUntil) return t.GetNativeTexturePtr();
         NativeRef r;
         if (!nativeRefs.TryGetValue(id, out r))
         {
-            if (nativeRefs.Count >= 16) nativeRefs.Clear();
+            if (nativeRefs.Count >= 16) ReleaseNativeRefs();
             nativeRefs[id] = r = new NativeRef();
         }
-        if (r.Ptr != IntPtr.Zero && !r.Unstable && r.Uses >= 3 && frame < r.NextCheck) return r.Ptr;
+        r.LastUse = frame;
+        if (r.Ptr != IntPtr.Zero && !r.Unstable && frame < r.NextCheck) return r.Ptr;
         IntPtr p = t.GetNativeTexturePtr();
-        if (r.Ptr != IntPtr.Zero && r.Ptr != p) r.Unstable = true;
-        r.Ptr = p;
-        r.Uses++;
+        if (p != r.Ptr)
+        {
+            if (r.Ptr != IntPtr.Zero) r.Unstable = true;
+            if (p != IntPtr.Zero) Marshal.AddRef(p);
+            Release(r.Ptr);
+            r.Ptr = p;
+        }
         r.NextCheck = frame + NativeRecheckFrames;
         return p;
     }
@@ -180,6 +225,7 @@ internal sealed partial class ShaderBridge : IDisposable
     public void PrepareFrame(RenderTexture src, RenderTexture dst, RenderTexture depthNormals, ref ShaderParams p, Matrix4x4 viewProj)
     {
         if (disposed || failed || !src || !dst || !depthNormals) return;
+        CheckNativeState();
         IntPtr sp = NativePtr(src);
         IntPtr dp = NativePtr(dst);
         IntPtr dnp = NativePtr(depthNormals);
@@ -201,6 +247,7 @@ internal sealed partial class ShaderBridge : IDisposable
     public void SetSnowTextures(Texture characters, Texture trail)
     {
         if (disposed || failed) return;
+        CheckNativeState();
         IntPtr a = characters ? NativePtr(characters) : IntPtr.Zero;
         IntPtr b = trail ? NativePtr(trail) : IntPtr.Zero;
         lock (paramLock) { extraPtrs[0] = a; extraPtrs[1] = b; }
@@ -996,7 +1043,7 @@ internal sealed partial class ShaderBridge : IDisposable
         disposed = true; // um evento que ainda vai comecar ja desiste aqui
         lock (liveBridges) liveBridges.Remove(eventId);
         CancelTexture();
-        nativeRefs.Clear();
+        ReleaseNativeRefs();
         lock (renderLock) // espera o quadro que o thread de desenho esta terminando
         {
             initialized = false;

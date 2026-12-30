@@ -1040,7 +1040,13 @@ internal sealed class LuzPostFX : MonoBehaviour
 
     void EnsureRenderTextures(int w, int h)
     {
-        if (rtOutput && rtOutput.width == w && rtOutput.height == h) return;
+        if (rtOutput && rtOutput.width == w && rtOutput.height == h)
+        {
+            // Ao entrar ou sair da tela cheia a Unity pode soltar as texturas sem destruir os objetos.
+            if (!rtOutput.IsCreated()) rtOutput.Create();
+            if (rtDepthNormals && !rtDepthNormals.IsCreated()) rtDepthNormals.Create();
+            return;
+        }
         ReleaseRenderTextures();
 
         rtOutput = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
