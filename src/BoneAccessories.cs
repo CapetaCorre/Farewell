@@ -324,15 +324,16 @@ internal sealed class BoneAccessoriesManager : IDisposable
 
     void SpawnSingleAccessory(AccessorySpec spec, Transform parentBone)
     {
+        SpawnedAccessory inst = new SpawnedAccessory { Id = spec.Id };
         try
         {
-            SpawnedAccessory inst = new SpawnedAccessory { Id = spec.Id };
             GameObject pivot = new GameObject("FarewellAcc_" + spec.Id);
             pivot.transform.SetParent(parentBone, false);
             pivot.transform.localPosition = spec.LocalPos;
             pivot.transform.localRotation = Quaternion.Euler(spec.LocalEuler);
             pivot.transform.localScale = spec.LocalScale;
             inst.Root = pivot;
+            m_spawned.Add(inst); // ja na lista: se algo falhar daqui para baixo, o ClearSpawned ainda apaga
 
             string st = (spec.SourceType ?? "obj").ToLowerInvariant();
             if (st == "obj" && !string.IsNullOrEmpty(spec.ModelFile))
@@ -351,7 +352,6 @@ internal sealed class BoneAccessoriesManager : IDisposable
                         MeshRenderer mr = part.AddComponent<MeshRenderer>();
                         mr.sharedMaterial = mat;
                         mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                        m_spawned.Add(inst);
                         return;
                     }
                 }
@@ -381,7 +381,6 @@ internal sealed class BoneAccessoriesManager : IDisposable
                                 Collider[] cols = child.GetComponentsInChildren<Collider>(true);
                                 for (int c = 0; c < cols.Length; c++)
                                     UnityEngine.Object.Destroy(cols[c]);
-                                m_spawned.Add(inst);
                                 return;
                             }
                         }
@@ -391,6 +390,14 @@ internal sealed class BoneAccessoriesManager : IDisposable
                         }
                     }
                 }
+            }
+
+            if (st == "obj" || st == "bundle")
+            {
+                // Antes caia nas formas prontas e pendurava uma esfera enorme no personagem.
+                Debug.LogWarning("[Farewell/Accessories] '" + spec.Id + "': modelo ausente ou invalido (" + (spec.ModelFile ?? "sem arquivo") + ").");
+                pivot.SetActive(false);
+                return;
             }
 
             // Formas procedurais leves (halo / crystal / sphere / cube) sem depender de arquivos externos
@@ -409,10 +416,10 @@ internal sealed class BoneAccessoriesManager : IDisposable
                 pmr.sharedMaterial = CreateAccessoryMaterial(spec, inst);
                 pmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             }
-            m_spawned.Add(inst);
         }
         catch (Exception ex)
         {
+            if (inst.Root != null) inst.Root.SetActive(false);
             Debug.LogWarning("[Farewell/Accessories] Falha ao anexar '" + spec.Id + "': " + ex.Message);
         }
     }

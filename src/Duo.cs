@@ -21,9 +21,10 @@ internal sealed class Duo
     bool share;
     PlayerCharacter partner;
     int actor, view;
-    float expires;
-    int remoteAura = -1;
-    bool ready;
+
+    // Aura e especial recebidos, por jogador: em sala de 3 ou 4 cada aliado manda os seus.
+    struct RemoteState { public int View, Aura; public bool Ready; public float Expires; }
+    readonly Dictionary<int, RemoteState> remote = new Dictionary<int, RemoteState>(4);
 
     // Estado visual suave (atualizado por quadro)
     Vector2 smoothEdgePos;
@@ -125,13 +126,12 @@ internal sealed class Duo
     static readonly GUIContent s_tmpContent = new GUIContent();
     static GUIStyle s_noticeStyle;
     static int s_noticeFontSize = -1;
-    string cachedPartnerName;
+    PlayerCharacter cachedPartner;
     Color cachedAccent = new Color(0.45f, 0.86f, 1f);
     string cachedEmblem = "D";
     float nextOcclusionAt;
     bool cachedOccluded;
     readonly object[] sendPayload = new object[4];
-    readonly int[] sendTarget = new int[1];
     readonly RaiseEventOptions sendOpts = new RaiseEventOptions();
     string bannerText = "";
     string bannerMode, bannerRolled;
@@ -173,10 +173,9 @@ internal sealed class Duo
     public void Clear()
     {
         partner = null;
-        expires = 0;
+        cachedPartner = null;
         actor = view = 0;
-        remoteAura = -1;
-        ready = false;
+        remote.Clear();
         hasSmoothPos = false;
         hasSmoothAngle = false;
         wasLowAura = false;
@@ -215,21 +214,23 @@ internal sealed class Duo
             AllyCardData cd = new AllyCardData();
             cd.valid = true;
             cd.actorId = p.Data.PhotonPlayerID;
-            cd.name = p.name;
-            cd.initial = GetPartnerInitial(p.name);
-            cd.accent = GetPartnerColor(p.name);
+            string pname = p.name; // .name copia a string a cada leitura
+            cd.name = pname;
+            cd.initial = GetPartnerInitial(pname);
+            cd.accent = GetPartnerColor(pname);
             cd.down = p.IsDead;
             cd.dist = local ? Vector3.Distance(local.transform.position, p.transform.position) : 0f;
             bool own = p.photonView && p.photonView.isMine;
+            RemoteState rs;
             if (p.Stats && own)
             {
                 cd.aura = p.Stats.MaxShield > 0 ? Mathf.RoundToInt(p.Stats.ShieldPercentage * 100) : -1;
                 cd.full = p.Stats.MaxSpecial > 0 && p.Stats.CurrentSpecial >= p.Stats.MaxSpecial;
             }
-            else if (share && Time.realtimeSinceStartup < expires && PrivatePair() && cd.actorId == actor)
+            else if (p.photonView && TryRemote(cd.actorId, p.photonView.viewID, out rs))
             {
-                cd.aura = remoteAura;
-                cd.full = ready;
+                cd.aura = rs.Aura;
+                cd.full = rs.Ready;
             }
             else
             {
@@ -281,12 +282,7 @@ internal sealed class Duo
             return;
         }
         if (actor != partner.Data.PhotonPlayerID || view != partner.photonView.viewID)
-        {
-            expires = 0;
-            remoteAura = -1;
-            ready = false;
             hasSmoothPos = false;
-        }
         actor = partner.Data.PhotonPlayerID;
         view = partner.photonView.viewID;
 
@@ -295,7 +291,7 @@ internal sealed class Duo
         else
             localSpecialReady = false;
 
-        if (!share || !PrivatePair() || actor <= 0 || actor == PhotonNetwork.player.ID || !local.Stats) return;
+        if (!share || !PrivatePair() || actor <= 0 || actor == PhotonNetwork.player.ID || !local || !local.Stats || !local.photonView) return;
         var stats = local.Stats;
         int value = stats.MaxShield > 0 ? Mathf.RoundToInt(stats.ShieldPercentage * 100) : -1;
         bool full = stats.MaxSpecial > 0 && stats.CurrentSpecial >= stats.MaxSpecial;
@@ -303,23 +299,57 @@ internal sealed class Duo
         sendPayload[1] = local.photonView.viewID;
         sendPayload[2] = value;
         sendPayload[3] = full;
-        sendTarget[0] = actor;
-        sendOpts.TargetActors = sendTarget;
+        // Sem alvo = todos os outros da sala. Antes ia so para o aliado escolhido, e com 3 ou 4 jogadores
+        // quem nao se escolheu mutuamente nunca via a aura.
         PhotonNetwork.RaiseEvent(EventCode, sendPayload, false, sendOpts);
     }
 
     void Receive(byte code, object payload, int sender)
     {
-        if (code != EventCode || sender != actor || !share || !PrivatePair()) return;
+        if (code != EventCode || sender <= 0 || !share || !PrivatePair()) return;
         var data = payload as object[];
-        if (data == null || data.Length != 4 || !Signature.Equals(data[0]) || !view.Equals(data[1])
+        if (data == null || data.Length != 4 || !Signature.Equals(data[0]) || !(data[1] is int)
             || !(data[2] is int) || !(data[3] is bool)) return;
         int val = (int)data[2];
         if (val < -1 || val > 100) return;
-        remoteAura = val;
-        ready = (bool)data[3];
-        expires = Time.realtimeSinceStartup + 2f;
+        if (remote.Count >= 8 && !remote.ContainsKey(sender)) remote.Clear();
+        remote[sender] = new RemoteState { View = (int)data[1], Aura = val, Ready = (bool)data[3], Expires = Time.realtimeSinceStartup + 2f };
     }
+
+    // O viewID confirma que o estado e do personagem atual daquele jogador, e nao de um ja destruido.
+    bool TryRemote(int actorId, int viewId, out RemoteState rs)
+    {
+        rs = new RemoteState();
+        return share && remote.TryGetValue(actorId, out rs) && rs.View == viewId
+            && Time.realtimeSinceStartup < rs.Expires && PrivatePair();
+    }
+
+    // Textos do HUD: OnGUI roda 2+ vezes por quadro e os numeros mudam poucas vezes por segundo.
+    struct TextMemo
+    {
+        int kind, a, b;
+        string label, text;
+        public string Get(int k, int x, int y, string l)
+        {
+            if (text != null && k == kind && x == a && y == b && string.Equals(l, label)) return text;
+            kind = k; a = x; b = y; label = l;
+            switch (k)
+            {
+                case 0: text = y + "m"; break;
+                case 1: text = x + "%"; break;
+                case 2: text = x + "% · " + y + "m"; break;
+                case 3: text = "RESGATE " + y + "m"; break;
+                case 4: text = x + "% " + y + "m"; break;
+                case 5: text = x + "% "; break;
+                case 6: text = l + " CAÍDO"; break;
+                case 7: text = l + "  ·  AURA " + x + "%  ·  ESPECIAL PRONTO"; break;
+                case 8: text = l + "  ·  AURA " + x + "%"; break;
+                default: text = l + "  ·  ESPECIAL PRONTO"; break;
+            }
+            return text;
+        }
+    }
+    TextMemo edgeText, worldText, bannerMemo;
 
     // Atualizacao visual por quadro
     public void Draw(Camera camera)
@@ -331,6 +361,7 @@ internal sealed class Duo
         int value = -1;
         bool full = false;
         bool dataValid = false;
+        RemoteState rs;
 
         if (partner.Stats && own)
         {
@@ -338,10 +369,10 @@ internal sealed class Duo
             full = partner.Stats.MaxSpecial > 0 && partner.Stats.CurrentSpecial >= partner.Stats.MaxSpecial;
             dataValid = true;
         }
-        else if (share && Time.realtimeSinceStartup < expires && PrivatePair())
+        else if (TryRemote(actor, view, out rs))
         {
-            value = remoteAura;
-            full = ready;
+            value = rs.Aura;
+            full = rs.Ready;
             dataValid = true;
         }
 
@@ -356,10 +387,10 @@ internal sealed class Duo
         if (vp.z < 0f) delta = -delta;
         if (delta.sqrMagnitude < 1f) delta = Vector2.down;
 
-        string pname = partner.name;
-        if (!string.Equals(pname, cachedPartnerName))
+        if (!ReferenceEquals(partner, cachedPartner))
         {
-            cachedPartnerName = pname;
+            cachedPartner = partner;
+            string pname = partner.name;
             cachedAccent = GetPartnerColor(pname);
             cachedEmblem = GetPartnerInitial(pname);
         }
@@ -379,7 +410,8 @@ internal sealed class Duo
                 cachedOccluded = false;
                 Vector3 toPartner = headPos - camera.transform.position;
                 RaycastHit hit;
-                if (Physics.Raycast(camera.transform.position, toPartner.normalized, out hit, toPartner.magnitude - 0.8f))
+                if (Physics.Raycast(camera.transform.position, toPartner.normalized, out hit, toPartner.magnitude - 0.8f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) // gatilho invisivel nao tapa ninguem
                 {
                     if (hit.transform && !hit.transform.IsChildOf(partner.transform))
                         cachedOccluded = true;
@@ -586,7 +618,7 @@ internal sealed class Duo
         bool isLowAura = aura && dataValid && !isDown && value >= 0
             && (wasLowAura ? value < lowAuraThreshold + HysteresisMargin : value <= lowAuraThreshold);
         bool isSpecial = special && dataValid && !isDown && full;
-        bool isSynergy = synergyAlert && isSpecial && (localSpecialReady || label.StartsWith("PRÉVIA"));
+        bool isSynergy = synergyAlert && isSpecial && (localSpecialReady || label.StartsWith("PRÉVIA", StringComparison.Ordinal));
         if (isSynergy && !wasSynergyReady)
         {
             if (OnSynergyReady != null) OnSynergyReady();
@@ -631,7 +663,7 @@ internal sealed class Duo
         // Alertas combinados na parte inferior central (sem sobrepor HUD de combate)
         if (isDown)
         {
-            DrawBottomBanner(uiScale, alpha, label + " CAÍDO", new Color(1f, 0.38f, 0.34f), true);
+            DrawBottomBanner(uiScale, alpha, bannerMemo.Get(6, 0, 0, label), new Color(1f, 0.38f, 0.34f), true);
         }
         else if (isSynergy)
         {
@@ -641,16 +673,16 @@ internal sealed class Duo
         else if (isLowAura && isSpecial)
         {
             float pulse = (!reduceMotion && lowAuraPulseTimer > 0f) ? 1f + Mathf.Sin(Time.unscaledTime * 10f) * 0.06f : 1f;
-            DrawBottomBanner(uiScale * pulse, alpha, label + "  ·  AURA " + value + "%  ·  ESPECIAL PRONTO", new Color(1f, 0.68f, 0.36f), false);
+            DrawBottomBanner(uiScale * pulse, alpha, bannerMemo.Get(7, value, 0, label), new Color(1f, 0.68f, 0.36f), false);
         }
         else if (isLowAura)
         {
             float pulse = (!reduceMotion && lowAuraPulseTimer > 0f) ? 1f + Mathf.Sin(Time.unscaledTime * 10f) * 0.08f : 1f;
-            DrawBottomBanner(uiScale * pulse, alpha, label + "  ·  AURA " + value + "%", new Color(1f, 0.48f, 0.38f), false);
+            DrawBottomBanner(uiScale * pulse, alpha, bannerMemo.Get(8, value, 0, label), new Color(1f, 0.48f, 0.38f), false);
         }
         else if (isSpecial && (specialToastTimer > 0f || !compactMode))
         {
-            DrawBottomBanner(uiScale, alpha, label + "  ·  ESPECIAL PRONTO", new Color(1f, 0.88f, 0.38f), false);
+            DrawBottomBanner(uiScale, alpha, bannerMemo.Get(9, 0, 0, label), new Color(1f, 0.88f, 0.38f), false);
         }
 
         GUI.color = savedColor;
@@ -733,13 +765,13 @@ internal sealed class Duo
         {
             string sub = "";
             if (isDown)
-                sub = showDistance ? "RESGATE " + Mathf.RoundToInt(dist) + "m" : "RESGATE";
+                sub = showDistance ? edgeText.Get(3, 0, Mathf.RoundToInt(dist), null) : "RESGATE";
             else if (dataValid && aura && value >= 0 && showDistance)
-                sub = value + "% · " + Mathf.RoundToInt(dist) + "m";
+                sub = edgeText.Get(2, value, Mathf.RoundToInt(dist), null);
             else if (dataValid && aura && value >= 0)
-                sub = value + "%";
+                sub = edgeText.Get(1, value, 0, null);
             else if (showDistance)
-                sub = Mathf.RoundToInt(dist) + "m";
+                sub = edgeText.Get(0, 0, Mathf.RoundToInt(dist), null);
 
             if (sub.Length > 0)
             {
@@ -786,7 +818,9 @@ internal sealed class Duo
         {
             string info = isDown
                 ? "RESGATE"
-                : (isLowAura ? value + "% " : "") + (showDistance ? Mathf.RoundToInt(dist) + "m" : "");
+                : isLowAura
+                    ? worldText.Get(showDistance ? 4 : 5, value, showDistance ? Mathf.RoundToInt(dist) : 0, null)
+                    : showDistance ? worldText.Get(0, 0, Mathf.RoundToInt(dist), null) : "";
             if (info.Length > 0)
             {
                 smallStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(12f * uiScale), 10, 22);

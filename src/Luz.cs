@@ -728,7 +728,7 @@ public sealed class Farewell : MonoBehaviour
         try
         {
             if (s_graphicsEnabled && cfg.VisualEnabled) visual.Apply(cameraInGame, players, cfg);
-            else if (visual.HasActiveGlass) visual.Restore();
+            else if (visual.IsActive) visual.Restore();
         }
         catch (Exception ex) { Report("visual", ex); }
 

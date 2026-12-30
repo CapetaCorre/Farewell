@@ -67,6 +67,8 @@ internal sealed class DuoPing
     public PulseCallback OnPulse;
     public NoticeCallback OnNotice;
 
+    readonly GUIContent titleContent = new GUIContent();
+    int titleMetres = int.MinValue, titleType = -1, titleState = -1;
     GUIStyle labelStyle;
     GUIStyle iconStyle;
     GUIStyle wheelStyle;
@@ -216,7 +218,7 @@ internal sealed class DuoPing
 
         Ray ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
         Vector3 hitPos = ray.origin + ray.direction * 22f;
-        RaycastHit[] hits = Physics.RaycastAll(ray, 140f);
+        RaycastHit[] hits = Physics.RaycastAll(ray, 140f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore); // sem gatilhos invisiveis
         float bestDist = float.MaxValue;
         for (int i = 0; i < hits.Length; i++)
         {
@@ -409,12 +411,17 @@ internal sealed class DuoPing
             pos = new Vector2(vp.x * Screen.width, (1f - vp.y) * Screen.height);
         }
 
-        string title = TypeIcons[current.Type] + " " + TypeNames[current.Type] + " " + Mathf.RoundToInt(dist) + "m";
-        if (current.Confirmed) title += " [OK]";
-        else if (current.FromPartner) title += " [H]";
+        int metres = Mathf.RoundToInt(dist);
+        int state = current.Confirmed ? 1 : current.FromPartner ? 2 : 0;
+        if (titleMetres != metres || titleType != current.Type || titleState != state)
+        {
+            titleMetres = metres; titleType = current.Type; titleState = state;
+            titleContent.text = TypeIcons[titleType] + " " + TypeNames[titleType] + " " + metres + "m"
+                + (state == 1 ? " [OK]" : state == 2 ? " [H]" : "");
+        }
 
         labelStyle.fontSize = Mathf.Clamp(Mathf.RoundToInt(13f * uiScale), 10, 22);
-        Vector2 sz = labelStyle.CalcSize(new GUIContent(title)) + new Vector2(16f * uiScale, 8f * uiScale);
+        Vector2 sz = labelStyle.CalcSize(titleContent) + new Vector2(16f * uiScale, 8f * uiScale);
         Rect box = new Rect(pos.x - sz.x * 0.5f, pos.y - sz.y * 0.5f, sz.x, sz.y);
 
         GUI.color = new Color(0.03f, 0.04f, 0.07f, 0.86f * alpha);
@@ -425,7 +432,7 @@ internal sealed class DuoPing
         GUI.DrawTexture(new Rect(box.x, box.y, box.width * remain, 3f), Texture2D.whiteTexture);
 
         GUI.color = new Color(1f, 1f, 1f, alpha);
-        GUI.Label(box, title, labelStyle);
+        GUI.Label(box, titleContent, labelStyle);
     }
 
     static InputControlType MapControllerButton(int idx)

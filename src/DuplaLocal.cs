@@ -55,6 +55,9 @@ public static class DuplaLocal
     public static bool PartnerInRoom { get { return Active && PhotonNetwork.inRoom && !PhotonNetwork.offlineMode && PhotonNetwork.room != null && PhotonNetwork.room.playerCount == 2; } }
 
     static InputDevice s_cachedPad;
+    static float s_nextPadSearch;
+    static int s_pid;
+    static int Pid { get { if (s_pid == 0) using (Process p = Process.GetCurrentProcess()) s_pid = p.Id; return s_pid; } }
     static int s_cachedPadDeviceCount = -1;
     static string s_cachedPadKey, s_cachedPadOtherKey;
 
@@ -157,6 +160,11 @@ public static class DuplaLocal
         {
             return s_cachedPad;
         }
+        // Controle desligado: isto roda a cada quadro, entao so procura de novo se a lista mudar ou 2x por segundo.
+        if (s_cachedPad == null && s_cachedPadKey == s_myDevice && s_cachedPadOtherKey == s_otherDevice
+            && devCount == s_cachedPadDeviceCount && Time.realtimeSinceStartup < s_nextPadSearch)
+            return null;
+        s_nextPadSearch = Time.realtimeSinceStartup + 0.5f;
         InputDevice resolved = null;
         List<InputDevice> pads = Pads();
         for (int i = 0; i < pads.Count; i++)
@@ -240,7 +248,7 @@ public static class DuplaLocal
         if (!s_filterOk) { error = "Não consegui separar os controles nesta versão do jogo."; return false; }
         List<Rect> others = new List<Rect>();
         Rect myScreen = new Rect();
-        IntPtr me = FindWindow(Process.GetCurrentProcess().Id);
+        IntPtr me = FindWindow(Pid);
         IntPtr mine = MonitorFromWindow(me, 2);
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr m, IntPtr dc, ref RECT r, IntPtr l)
         {
@@ -257,7 +265,7 @@ public static class DuplaLocal
         s_otherDevice = Device2;
         string payload = string.Join("\n", new string[]
         {
-            s_room, Process.GetCurrentProcess().Id.ToString(), me.ToInt64().ToString(),
+            s_room, Pid.ToString(), me.ToInt64().ToString(),
             ((int)s.x).ToString(), ((int)s.y).ToString(), ((int)s.width).ToString(), ((int)s.height).ToString(),
             Device2, Device1, Light2 ? "1" : "0", Mute2 ? "1" : "0",
             PlayerPrefs.GetInt("Screenmanager Resolution Width", Screen.width).ToString(),
@@ -395,7 +403,7 @@ public static class DuplaLocal
         {
             s_nextWindow = now + 1f;
             if (!ParentAlive()) { Die("o jogador 1 fechou o jogo"); return; }
-            IntPtr w = FindWindow(Process.GetCurrentProcess().Id);
+            IntPtr w = FindWindow(Pid);
             PlaceWindow(w, false);
             // O teclado vai para a janela em foco: devolve ao jogador 1 quando este joga no controle.
             if (!s_focusGiven && s_myDevice != Keyboard && w != IntPtr.Zero && GetForegroundWindow() == w)

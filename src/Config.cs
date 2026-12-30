@@ -192,58 +192,18 @@ internal sealed class LuzConfig
     public float EngineGrassWind = 1.0f;
     public bool EngineCameraShake = true;
 
+    // Percorre todos os campos: a lista escrita a mao esquecia os que entravam depois (clima, chuva,
+    // replay, otimizacoes) e "Restaurar" deixava metade como estava.
     public void ResetDefaults()
     {
         var def = new LuzConfig();
-        VisualEnabled = def.VisualEnabled; DisableVSync = def.DisableVSync;
-        EnableAo = def.EnableAo; AoMode = def.AoMode; AoIntensity = def.AoIntensity; AoRadius = def.AoRadius; GiBounce = def.GiBounce; RayMarchSteps = def.RayMarchSteps;
-        SunIntensity = def.SunIntensity; SunTempKelvin = def.SunTempKelvin;
-        DynamicSun = def.DynamicSun; SunSpeed = def.SunSpeed; SunPitch = def.SunPitch;
-        DayNightCycle = def.DayNightCycle; TimeOfDay = def.TimeOfDay; HoldTimeOfDay = def.HoldTimeOfDay; DayDurationMinutes = def.DayDurationMinutes;
-        EnableGodRays = def.EnableGodRays; GodRays = def.GodRays; EnableAtmos = def.EnableAtmos; AtmosScatter = def.AtmosScatter;
-        EnableContactShadows = def.EnableContactShadows; ContactShadows = def.ContactShadows; ShadowStrength = def.ShadowStrength; ShadowDistance = def.ShadowDistance;
-        ShadowCascades = def.ShadowCascades; ShadowRes = def.ShadowRes;
-        EnableSsr = def.EnableSsr; SsrIntensity = def.SsrIntensity; EnableFresnel = def.EnableFresnel; FresnelStrength = def.FresnelStrength;
-        EnableSss = def.EnableSss; SssStrength = def.SssStrength; EnableTriplanar = def.EnableTriplanar; TriplanarStrength = def.TriplanarStrength;
-        TonemapMode = def.TonemapMode; Exposure = def.Exposure; Contrast = def.Contrast; Saturation = def.Saturation;
-        EnableBloom = def.EnableBloom; BloomIntensity = def.BloomIntensity; BloomThreshold = def.BloomThreshold;
-        EnableDof = def.EnableDof; DofIntensity = def.DofIntensity; DofFocusDist = def.DofFocusDist;
-        RenderResolution = def.RenderResolution;
-        TextureUpscaleMode = def.TextureUpscaleMode;
-        TextureVramBudgetMB = def.TextureVramBudgetMB;
-        DumpSceneTextures = false;
-        NeuralRenderMode = def.NeuralRenderMode;
-        NeuralStrength = def.NeuralStrength;
-        NeuralAntiAlias = def.NeuralAntiAlias;
-        EnableChromaticAb = def.EnableChromaticAb; ChromaticAb = def.ChromaticAb; EnableSharpen = def.EnableSharpen; Sharpen = def.Sharpen;
-        GlassStyle = def.GlassStyle; GlassRefraction = def.GlassRefraction;
-        MenuLayout = def.MenuLayout; MenuFont = def.MenuFont; MenuFontSize = def.MenuFontSize; MenuAccent = def.MenuAccent;
-        Ps5Icons = def.Ps5Icons; DualSenseTriggers = def.DualSenseTriggers; DualSenseRumble = def.DualSenseRumble; DualSenseLed = def.DualSenseLed;
-        DuoDirection = def.DuoDirection; DuoAura = def.DuoAura; DuoSpecial = def.DuoSpecial; DuoOnline = def.DuoOnline; DuoShareSkin = def.DuoShareSkin; DuoSynergyAlert = def.DuoSynergyAlert;
-        HudScale = def.HudScale; HudOpacity = def.HudOpacity; LowAuraThreshold = def.LowAuraThreshold;
-        HudShowDistance = def.HudShowDistance; HudCompactMode = def.HudCompactMode; HudReduceMotion = def.HudReduceMotion;
-        PingKey = def.PingKey; PingConfirmKey = def.PingConfirmKey; PingControllerButton = def.PingControllerButton; PingMuted = def.PingMuted;
-        SkinEnabled = def.SkinEnabled; ActiveSkin = def.ActiveSkin;
-        SkinHideWeapon = def.SkinHideWeapon; SkinHideModWeapon = def.SkinHideModWeapon; SkinPerCharacter = def.SkinPerCharacter;
-        SkinFilter = def.SkinFilter; SkinBindings = def.SkinBindings; SkinRandomPerMatch = def.SkinRandomPerMatch;
-        RandomizerEnabled = def.RandomizerEnabled; RandomizerMode = def.RandomizerMode;
-        RandomizerMinSec = def.RandomizerMinSec; RandomizerMaxSec = def.RandomizerMaxSec;
-        RandomizerIncludeOriginal = def.RandomizerIncludeOriginal; RandomizerIncludePlayableChars = def.RandomizerIncludePlayableChars;
-        RandomizerNoRepeat = def.RandomizerNoRepeat; RandomizerFadeSec = def.RandomizerFadeSec; RandomizerShowTimer = def.RandomizerShowTimer;
-        RandomizerThemeFilter = def.RandomizerThemeFilter; RandomizerUseChallengeSeed = def.RandomizerUseChallengeSeed; RandomizerChallengeCode = def.RandomizerChallengeCode;
-        AuraTransformEnabled = def.AuraTransformEnabled; AuraTransformIntensity = def.AuraTransformIntensity;
-        PhotoModeKey = def.PhotoModeKey; DodgeTrailEnabled = def.DodgeTrailEnabled;
-        DodgeTrailIntensity = def.DodgeTrailIntensity; DodgeTrailDuration = def.DodgeTrailDuration; DodgeTrailGhosts = def.DodgeTrailGhosts;
-        ConfigSchemaVersion = def.ConfigSchemaVersion; AllowInsertShortcut = def.AllowInsertShortcut; MenuToggleKey = def.MenuToggleKey;
-        AutoRealPauseSolo = def.AutoRealPauseSolo; ShowGrimmHpNumbers = def.ShowGrimmHpNumbers; ShowFloatingDamage = def.ShowFloatingDamage;
-        ActiveAccessories = def.ActiveAccessories;
-        SoloGameSpeed = 1.0f; SoloGodMode = false; SoloInfiniteSpecial = false; SoloLowGravity = false; SoloAirJump = false;
-        EngineCustomEnabled = def.EngineCustomEnabled; EnginePreset = def.EnginePreset;
-        EngineFov = def.EngineFov; EngineFarClip = def.EngineFarClip; EngineLodBias = def.EngineLodBias; EngineMaxLod = def.EngineMaxLod;
-        EngineTextureLimit = def.EngineTextureLimit; EngineAnisoMode = def.EngineAnisoMode; EngineMsaa = def.EngineMsaa;
-        EnginePixelLights = def.EnginePixelLights; EngineBlendWeights = def.EngineBlendWeights; EngineSoftVegetation = def.EngineSoftVegetation;
-        EngineTreeDistance = def.EngineTreeDistance; EngineDetailDistance = def.EngineDetailDistance; EngineGrassWind = def.EngineGrassWind;
-        EngineCameraShake = def.EngineCameraShake;
+        foreach (System.Reflection.FieldInfo f in typeof(LuzConfig).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public))
+            f.SetValue(this, f.GetValue(def));
+    }
+
+    static bool Num(string v, CultureInfo inv, out float f)
+    {
+        return float.TryParse(v, NumberStyles.Float, inv, out f) && !float.IsNaN(f) && !float.IsInfinity(f);
     }
 
     public void Save(string path)
@@ -290,6 +250,17 @@ internal sealed class LuzConfig
                 "SssStrength=" + SssStrength.ToString("F3", inv),
                 "EnableTriplanar=" + EnableTriplanar,
                 "TriplanarStrength=" + TriplanarStrength.ToString("F3", inv),
+                "EnableEmissive=" + EnableEmissive,
+                "EmissiveBoost=" + EmissiveBoost.ToString("F3", inv),
+                "EnableVolumetricFog=" + EnableVolumetricFog,
+                "VolumetricFogDensity=" + VolumetricFogDensity.ToString("F3", inv),
+                "EnableWetReflection=" + EnableWetReflection,
+                "Wetness=" + Wetness.ToString("F3", inv),
+                "WeatherAuto=" + WeatherAuto,
+                "WeatherMode=" + WeatherMode,
+                "RainMinMinutes=" + RainMinMinutes.ToString("F2", inv),
+                "RainMaxMinutes=" + RainMaxMinutes.ToString("F2", inv),
+                "RainParticles=" + RainParticles,
                 "TonemapMode=" + TonemapMode,
                 "Exposure=" + Exposure.ToString("F3", inv),
                 "Contrast=" + Contrast.ToString("F3", inv),
@@ -388,14 +359,22 @@ internal sealed class LuzConfig
                 "EngineGrassWind=" + EngineGrassWind.ToString("F2", inv),
                 "EngineCameraShake=" + EngineCameraShake
             };
-            File.WriteAllLines(path, lines);
+            // Grava ao lado e troca no fim: fechar o jogo no meio da escrita zerava todas as opcoes.
+            string tmp = path + ".tmp";
+            File.WriteAllLines(tmp, lines);
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(tmp, path);
         }
         catch (Exception ex) { Debug.LogWarning("[Luz] Erro ao salvar config: " + ex.Message); }
     }
 
     public void Load(string path)
     {
-        if (!File.Exists(path)) return;
+        if (!File.Exists(path))
+        {
+            path += ".tmp"; // a troca do Save foi interrompida entre apagar e renomear
+            if (!File.Exists(path)) return;
+        }
         try
         {
             var inv = CultureInfo.InvariantCulture;
@@ -414,66 +393,77 @@ internal sealed class LuzConfig
                     case "EnableLithiumPatches": if (bool.TryParse(v, out b)) EnableLithiumPatches = b; break;
                     case "EnableAo": if (bool.TryParse(v, out b)) EnableAo = b; break;
                     case "AoMode": if (int.TryParse(v, out i)) AoMode = Mathf.Clamp(i, 0, 4); break;
-                    case "AoIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) AoIntensity = f; break;
-                    case "AoRadius": if (float.TryParse(v, NumberStyles.Float, inv, out f)) AoRadius = f; break;
-                    case "GiBounce": if (float.TryParse(v, NumberStyles.Float, inv, out f)) GiBounce = f; break;
+                    case "AoIntensity": if (Num(v, inv, out f)) AoIntensity = f; break;
+                    case "AoRadius": if (Num(v, inv, out f)) AoRadius = f; break;
+                    case "GiBounce": if (Num(v, inv, out f)) GiBounce = f; break;
                     case "RayMarchSteps": if (int.TryParse(v, out i)) RayMarchSteps = Mathf.Clamp(i, 4, 20); break;
-                    case "SunIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) SunIntensity = f; break;
-                    case "SunTempKelvin": if (float.TryParse(v, NumberStyles.Float, inv, out f)) SunTempKelvin = f; break;
+                    case "SunIntensity": if (Num(v, inv, out f)) SunIntensity = f; break;
+                    case "SunTempKelvin": if (Num(v, inv, out f)) SunTempKelvin = f; break;
                     case "DynamicSun": if (bool.TryParse(v, out b)) DynamicSun = b; break;
-                    case "SunSpeed": if (float.TryParse(v, NumberStyles.Float, inv, out f)) SunSpeed = f; break;
-                    case "SunPitch": if (float.TryParse(v, NumberStyles.Float, inv, out f)) SunPitch = f; break;
+                    case "SunSpeed": if (Num(v, inv, out f)) SunSpeed = f; break;
+                    case "SunPitch": if (Num(v, inv, out f)) SunPitch = f; break;
                     case "DayNightCycle": if (bool.TryParse(v, out b)) DayNightCycle = b; break;
-                    case "TimeOfDay": if (float.TryParse(v, NumberStyles.Float, inv, out f)) TimeOfDay = Mathf.Repeat(f, 24f); break;
+                    case "TimeOfDay": if (Num(v, inv, out f)) TimeOfDay = Mathf.Repeat(f, 24f); break;
                     case "HoldTimeOfDay": if (bool.TryParse(v, out b)) HoldTimeOfDay = b; break;
-                    case "DayDurationMinutes": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DayDurationMinutes = Mathf.Clamp(f, 0.5f, 60f); break;
+                    case "DayDurationMinutes": if (Num(v, inv, out f)) DayDurationMinutes = Mathf.Clamp(f, 0.5f, 60f); break;
                     case "EnableGodRays": if (bool.TryParse(v, out b)) EnableGodRays = b; break;
-                    case "GodRays": if (float.TryParse(v, NumberStyles.Float, inv, out f)) GodRays = f; break;
+                    case "GodRays": if (Num(v, inv, out f)) GodRays = f; break;
                     case "EnableAtmos": if (bool.TryParse(v, out b)) EnableAtmos = b; break;
-                    case "AtmosScatter": if (float.TryParse(v, NumberStyles.Float, inv, out f)) AtmosScatter = f; break;
+                    case "AtmosScatter": if (Num(v, inv, out f)) AtmosScatter = f; break;
                     case "EnableContactShadows": if (bool.TryParse(v, out b)) EnableContactShadows = b; break;
-                    case "ContactShadows": if (float.TryParse(v, NumberStyles.Float, inv, out f)) ContactShadows = f; break;
-                    case "ShadowStrength": if (float.TryParse(v, NumberStyles.Float, inv, out f)) ShadowStrength = f; break;
-                    case "ShadowDistance": if (float.TryParse(v, NumberStyles.Float, inv, out f)) ShadowDistance = f; break;
+                    case "ContactShadows": if (Num(v, inv, out f)) ContactShadows = f; break;
+                    case "ShadowStrength": if (Num(v, inv, out f)) ShadowStrength = f; break;
+                    case "ShadowDistance": if (Num(v, inv, out f)) ShadowDistance = f; break;
                     case "ShadowCascades": if (int.TryParse(v, out i)) ShadowCascades = i == 2 ? 2 : 4; break;
                     case "ShadowRes": if (int.TryParse(v, out i)) ShadowRes = Mathf.Clamp(i, 0, 3); break;
                     case "EnableSsr": if (bool.TryParse(v, out b)) EnableSsr = b; break;
-                    case "SsrIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) SsrIntensity = f; break;
+                    case "SsrIntensity": if (Num(v, inv, out f)) SsrIntensity = f; break;
                     case "EnableFresnel": if (bool.TryParse(v, out b)) EnableFresnel = b; break;
-                    case "FresnelStrength": if (float.TryParse(v, NumberStyles.Float, inv, out f)) FresnelStrength = f; break;
+                    case "FresnelStrength": if (Num(v, inv, out f)) FresnelStrength = f; break;
                     case "EnableSss": if (bool.TryParse(v, out b)) EnableSss = b; break;
-                    case "SssStrength": if (float.TryParse(v, NumberStyles.Float, inv, out f)) SssStrength = f; break;
+                    case "SssStrength": if (Num(v, inv, out f)) SssStrength = f; break;
                     case "EnableTriplanar": if (bool.TryParse(v, out b)) EnableTriplanar = b; break;
-                    case "TriplanarStrength": if (float.TryParse(v, NumberStyles.Float, inv, out f)) TriplanarStrength = f; break;
+                    case "TriplanarStrength": if (Num(v, inv, out f)) TriplanarStrength = f; break;
+                    case "EnableEmissive": if (bool.TryParse(v, out b)) EnableEmissive = b; break;
+                    case "EmissiveBoost": if (Num(v, inv, out f)) EmissiveBoost = Mathf.Clamp(f, 0f, 3f); break;
+                    case "EnableVolumetricFog": if (bool.TryParse(v, out b)) EnableVolumetricFog = b; break;
+                    case "VolumetricFogDensity": if (Num(v, inv, out f)) VolumetricFogDensity = Mathf.Clamp(f, 0f, 3f); break;
+                    case "EnableWetReflection": if (bool.TryParse(v, out b)) EnableWetReflection = b; break;
+                    case "Wetness": if (Num(v, inv, out f)) Wetness = Mathf.Clamp01(f); break;
+                    case "WeatherAuto": if (bool.TryParse(v, out b)) WeatherAuto = b; break;
+                    case "WeatherMode": if (int.TryParse(v, out i)) WeatherMode = Mathf.Clamp(i, 0, 3); break;
+                    case "RainMinMinutes": if (Num(v, inv, out f)) RainMinMinutes = Mathf.Clamp(f, 0.5f, 120f); break;
+                    case "RainMaxMinutes": if (Num(v, inv, out f)) RainMaxMinutes = Mathf.Clamp(f, 0.5f, 240f); break;
+                    case "RainParticles": if (bool.TryParse(v, out b)) RainParticles = b; break;
                     case "TonemapMode": if (int.TryParse(v, out i)) TonemapMode = Mathf.Clamp(i, 0, 3); break;
-                    case "Exposure": if (float.TryParse(v, NumberStyles.Float, inv, out f)) Exposure = f; break;
-                    case "Contrast": if (float.TryParse(v, NumberStyles.Float, inv, out f)) Contrast = f; break;
-                    case "Saturation": if (float.TryParse(v, NumberStyles.Float, inv, out f)) Saturation = f; break;
+                    case "Exposure": if (Num(v, inv, out f)) Exposure = f; break;
+                    case "Contrast": if (Num(v, inv, out f)) Contrast = f; break;
+                    case "Saturation": if (Num(v, inv, out f)) Saturation = f; break;
                     case "EnableBloom": if (bool.TryParse(v, out b)) EnableBloom = b; break;
-                    case "BloomIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) BloomIntensity = f; break;
-                    case "BloomThreshold": if (float.TryParse(v, NumberStyles.Float, inv, out f)) BloomThreshold = f; break;
+                    case "BloomIntensity": if (Num(v, inv, out f)) BloomIntensity = f; break;
+                    case "BloomThreshold": if (Num(v, inv, out f)) BloomThreshold = f; break;
                     case "EnableDof": if (bool.TryParse(v, out b)) EnableDof = b; break;
-                    case "DofIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DofIntensity = f; break;
-                    case "DofFocusDist": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DofFocusDist = f; break;
+                    case "DofIntensity": if (Num(v, inv, out f)) DofIntensity = f; break;
+                    case "DofFocusDist": if (Num(v, inv, out f)) DofFocusDist = f; break;
                     case "EnableChromaticAb": if (bool.TryParse(v, out b)) EnableChromaticAb = b; break;
-                    case "ChromaticAb": if (float.TryParse(v, NumberStyles.Float, inv, out f)) ChromaticAb = f; break;
+                    case "ChromaticAb": if (Num(v, inv, out f)) ChromaticAb = f; break;
                     case "EnableSharpen": if (bool.TryParse(v, out b)) EnableSharpen = b; break;
                     case "RenderResolution": if (int.TryParse(v,out i)) RenderResolution = Mathf.Clamp(i,0,3); break;
                     case "TextureUpscaleMode": if (int.TryParse(v,out i)) TextureUpscaleMode = Mathf.Clamp(i,0,3); break;
                     case "TextureVramBudgetMB": if (int.TryParse(v,out i)) TextureVramBudgetMB = Mathf.Clamp(i,32,512); break;
                     case "NeuralRenderMode": if (int.TryParse(v, out i)) NeuralRenderMode = Mathf.Clamp(i, 0, 3); break;
-                    case "NeuralStrength": if (float.TryParse(v, NumberStyles.Float, inv, out f) && !float.IsNaN(f)) NeuralStrength = Mathf.Clamp(f, 0, 1.5f); break;
-                    case "NeuralAntiAlias": if (float.TryParse(v, NumberStyles.Float, inv, out f) && !float.IsNaN(f)) NeuralAntiAlias = Mathf.Clamp(f, 0, 1f); break;
-                    case "Sharpen": if (float.TryParse(v, NumberStyles.Float, inv, out f)) Sharpen = f; break;
+                    case "NeuralStrength": if (Num(v, inv, out f)) NeuralStrength = Mathf.Clamp(f, 0, 1.5f); break;
+                    case "NeuralAntiAlias": if (Num(v, inv, out f)) NeuralAntiAlias = Mathf.Clamp(f, 0, 1f); break;
+                    case "Sharpen": if (Num(v, inv, out f)) Sharpen = f; break;
                     case "GlassStyle": if (int.TryParse(v, out i)) GlassStyle = Mathf.Clamp(i, 0, 1); break;
-                    case "GlassRefraction": if (float.TryParse(v, NumberStyles.Float, inv, out f)) GlassRefraction = Mathf.Clamp(f, 0.2f, 2.0f); break;
+                    case "GlassRefraction": if (Num(v, inv, out f)) GlassRefraction = Mathf.Clamp(f, 0.2f, 2.0f); break;
                     case "MenuLayout": if (int.TryParse(v, out i)) MenuLayout = Mathf.Clamp(i, 0, 2); break;
                     case "MenuFont": if (int.TryParse(v, out i)) MenuFont = Mathf.Clamp(i, 0, 4); break;
                     case "MenuFontSize": if (int.TryParse(v, out i)) MenuFontSize = Mathf.Clamp(i, 0, 2); break;
                     case "MenuAccent": if (int.TryParse(v, out i)) MenuAccent = Mathf.Clamp(i, 0, 6); break;
                     case "Ps5Icons": if (bool.TryParse(v, out b)) Ps5Icons = b; break;
                     case "DualSenseTriggers": if (bool.TryParse(v, out b)) DualSenseTriggers = b; break;
-                    case "DualSenseRumble": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DualSenseRumble = f; break;
+                    case "DualSenseRumble": if (Num(v, inv, out f)) DualSenseRumble = f; break;
                     case "DualSenseLed": if (bool.TryParse(v, out b)) DualSenseLed = b; break;
                     case "DuoDirection": if (bool.TryParse(v, out b)) DuoDirection = b; break;
                     case "DuoAura": if (bool.TryParse(v, out b)) DuoAura = b; break;
@@ -481,8 +471,8 @@ internal sealed class LuzConfig
                     case "DuoOnline": if (bool.TryParse(v, out b)) DuoOnline = b; break;
                     case "DuoShareSkin": if (bool.TryParse(v, out b)) DuoShareSkin = b; break;
                     case "DuoSynergyAlert": if (bool.TryParse(v, out b)) DuoSynergyAlert = b; break;
-                    case "HudScale": if (float.TryParse(v, NumberStyles.Float, inv, out f)) HudScale = Mathf.Clamp(f, 0.6f, 1.8f); break;
-                    case "HudOpacity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) HudOpacity = Mathf.Clamp(f, 0.2f, 1.0f); break;
+                    case "HudScale": if (Num(v, inv, out f)) HudScale = Mathf.Clamp(f, 0.6f, 1.8f); break;
+                    case "HudOpacity": if (Num(v, inv, out f)) HudOpacity = Mathf.Clamp(f, 0.2f, 1.0f); break;
                     case "LowAuraThreshold": if (int.TryParse(v, out i)) LowAuraThreshold = Mathf.Clamp(i, 10, 50); break;
                     case "HudShowDistance": if (bool.TryParse(v, out b)) HudShowDistance = b; break;
                     case "HudCompactMode": if (bool.TryParse(v, out b)) HudCompactMode = b; break;
@@ -501,24 +491,24 @@ internal sealed class LuzConfig
                     case "SkinRandomPerMatch": if (bool.TryParse(v, out b)) SkinRandomPerMatch = b; break;
                     case "RandomizerEnabled": if (bool.TryParse(v, out b)) RandomizerEnabled = b; break;
                     case "RandomizerMode": if (int.TryParse(v, out i)) RandomizerMode = Mathf.Clamp(i, 0, 1); break;
-                    case "RandomizerMinSec": if (float.TryParse(v, NumberStyles.Float, inv, out f)) RandomizerMinSec = Mathf.Clamp(f, 5f, 120f); break;
-                    case "RandomizerMaxSec": if (float.TryParse(v, NumberStyles.Float, inv, out f)) RandomizerMaxSec = Mathf.Clamp(f, 10f, 180f); break;
+                    case "RandomizerMinSec": if (Num(v, inv, out f)) RandomizerMinSec = Mathf.Clamp(f, 5f, 120f); break;
+                    case "RandomizerMaxSec": if (Num(v, inv, out f)) RandomizerMaxSec = Mathf.Clamp(f, 10f, 180f); break;
                     case "RandomizerIncludeOriginal": if (bool.TryParse(v, out b)) RandomizerIncludeOriginal = b; break;
                     case "RandomizerIncludePlayableChars": if (bool.TryParse(v, out b)) RandomizerIncludePlayableChars = b; break;
                     case "RandomizerNoRepeat": if (bool.TryParse(v, out b)) RandomizerNoRepeat = b; break;
-                    case "RandomizerFadeSec": if (float.TryParse(v, NumberStyles.Float, inv, out f)) RandomizerFadeSec = Mathf.Clamp(f, 0.0f, 1.5f); break;
+                    case "RandomizerFadeSec": if (Num(v, inv, out f)) RandomizerFadeSec = Mathf.Clamp(f, 0.0f, 1.5f); break;
                     case "RandomizerShowTimer": if (bool.TryParse(v, out b)) RandomizerShowTimer = b; break;
                     case "RandomizerThemeFilter": if (int.TryParse(v, out i)) RandomizerThemeFilter = Mathf.Clamp(i, 0, 3); break;
                     case "RandomizerUseChallengeSeed": if (bool.TryParse(v, out b)) RandomizerUseChallengeSeed = b; break;
                     case "RandomizerChallengeCode": RandomizerChallengeCode = v; break;
                     case "AuraTransformEnabled": if (bool.TryParse(v, out b)) AuraTransformEnabled = b; break;
-                    case "AuraTransformIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) AuraTransformIntensity = Mathf.Clamp(f, 0.0f, 2.0f); break;
+                    case "AuraTransformIntensity": if (Num(v, inv, out f)) AuraTransformIntensity = Mathf.Clamp(f, 0.0f, 2.0f); break;
                     case "PhotoModeKey": try { PhotoModeKey = (KeyCode)Enum.Parse(typeof(KeyCode), v, true); } catch { } break;
                     // Nome novo de proposito: o antigo ficou gravado como False por padrao.
                     case "PhotoReplay5s": if (bool.TryParse(v, out b)) PhotoReplayBufferEnabled = b; break;
                     case "DodgeTrailEnabled": if (bool.TryParse(v, out b)) DodgeTrailEnabled = b; break;
-                    case "DodgeTrailIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DodgeTrailIntensity = Mathf.Clamp(f, 0.1f, 1.0f); break;
-                    case "DodgeTrailDuration": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DodgeTrailDuration = Mathf.Clamp(f, 0.15f, 0.80f); break;
+                    case "DodgeTrailIntensity": if (Num(v, inv, out f)) DodgeTrailIntensity = Mathf.Clamp(f, 0.1f, 1.0f); break;
+                    case "DodgeTrailDuration": if (Num(v, inv, out f)) DodgeTrailDuration = Mathf.Clamp(f, 0.15f, 0.80f); break;
                     case "DodgeTrailGhosts": if (int.TryParse(v, out i)) DodgeTrailGhosts = i <= 2 ? 2 : 3; break;
                     case "ConfigSchemaVersion": if (int.TryParse(v, out i)) loadedSchema = i; break;
                     case "AllowInsertShortcut": if (bool.TryParse(v, out b)) AllowInsertShortcut = b; break;
@@ -529,9 +519,9 @@ internal sealed class LuzConfig
                     case "ActiveAccessories": ActiveAccessories = v; break;
                     case "EngineCustomEnabled": if (bool.TryParse(v, out b)) EngineCustomEnabled = b; break;
                     case "EnginePreset": if (int.TryParse(v, out i)) EnginePreset = Mathf.Clamp(i, 0, 3); break;
-                    case "EngineFov": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineFov = Mathf.Clamp(f, 38f, 95f); break;
-                    case "EngineFarClip": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineFarClip = Mathf.Clamp(f, 180f, 2500f); break;
-                    case "EngineLodBias": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineLodBias = Mathf.Clamp(f, 0.3f, 4.0f); break;
+                    case "EngineFov": if (Num(v, inv, out f)) EngineFov = Mathf.Clamp(f, 38f, 95f); break;
+                    case "EngineFarClip": if (Num(v, inv, out f)) EngineFarClip = Mathf.Clamp(f, 180f, 2500f); break;
+                    case "EngineLodBias": if (Num(v, inv, out f)) EngineLodBias = Mathf.Clamp(f, 0.3f, 4.0f); break;
                     case "EngineMaxLod": if (int.TryParse(v, out i)) EngineMaxLod = Mathf.Clamp(i, 0, 2); break;
                     case "EngineTextureLimit": if (int.TryParse(v, out i)) EngineTextureLimit = Mathf.Clamp(i, 0, 2); break;
                     case "EngineAnisoMode": if (int.TryParse(v, out i)) EngineAnisoMode = Mathf.Clamp(i, 0, 2); break;
@@ -539,9 +529,9 @@ internal sealed class LuzConfig
                     case "EnginePixelLights": if (int.TryParse(v, out i)) EnginePixelLights = Mathf.Clamp(i, 0, 8); break;
                     case "EngineBlendWeights": if (int.TryParse(v, out i)) EngineBlendWeights = (i >= 4 ? 4 : (i >= 2 ? 2 : 1)); break;
                     case "EngineSoftVegetation": if (bool.TryParse(v, out b)) EngineSoftVegetation = b; break;
-                    case "EngineTreeDistance": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineTreeDistance = Mathf.Clamp(f, 250f, 3500f); break;
-                    case "EngineDetailDistance": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineDetailDistance = Mathf.Clamp(f, 0f, 220f); break;
-                    case "EngineGrassWind": if (float.TryParse(v, NumberStyles.Float, inv, out f)) EngineGrassWind = Mathf.Clamp(f, 0f, 2.0f); break;
+                    case "EngineTreeDistance": if (Num(v, inv, out f)) EngineTreeDistance = Mathf.Clamp(f, 250f, 3500f); break;
+                    case "EngineDetailDistance": if (Num(v, inv, out f)) EngineDetailDistance = Mathf.Clamp(f, 0f, 220f); break;
+                    case "EngineGrassWind": if (Num(v, inv, out f)) EngineGrassWind = Mathf.Clamp(f, 0f, 2.0f); break;
                     case "EngineCameraShake": if (bool.TryParse(v, out b)) EngineCameraShake = b; break;
                 }
             }

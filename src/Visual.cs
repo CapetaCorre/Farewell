@@ -200,6 +200,8 @@ internal sealed class Visual
         ApplyStormLightingOverlay(cfg, dayFactor);
     }
 
+    public bool IsActive { get { return active; } }
+
     public bool ReloadShader()
     {
         return postFx && postFx.ReloadShader();
