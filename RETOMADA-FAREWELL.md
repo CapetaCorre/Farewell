@@ -174,6 +174,7 @@ Tudo abaixo saiu de leitura do código. Falta jogar com esta versão antes de pu
 - Skins: o sorteio devolve a escolha do jogador ao ser desligado; `Recarregar` atualiza todos os personagens; perfil carregado pelo menu nativo também aplica as skins.
 - Dupla: em sala de 3 ou 4, aura e especial vão para todos. O formato da mensagem é o mesmo da 2.1.0.
 - Isolamento: erro num módulo não para os outros, e cada um registra o próprio erro no log sem repetir a cada quadro.
+- Placar: a economia do placar invisível só vale durante a partida, para não deixar o placar final parado.
 - Loader: fechar o jogo nos primeiros 5 s não acusa mais travamento; o aviso do Crash Guard só diz que desativou um mod quando desativou.
 
 ## Pendências

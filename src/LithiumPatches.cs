@@ -1033,11 +1033,13 @@ internal static class LithiumPatches
     {
         if (!Enabled) return true;
 
-        Scoreboard overlay = s_frScoreboardOverlay.Get(__instance);
-        if (overlay != null && !overlay.IsVisible)
-            return false;
+        // So durante a partida, onde o jogo liga a visibilidade antes de atualizar. Na tela de fim de jogo ele
+        // mostra o placar por outro caminho, e pular ali podia deixar os numeros finais sem atualizar.
+        ApplicationManager app = ApplicationManager.Instance;
+        if (app == null || !(app.State is GameState_Main)) return true;
 
-        return true;
+        Scoreboard overlay = s_frScoreboardOverlay.Get(__instance);
+        return overlay == null || overlay.IsVisible;
     }
 
     // =========================================================================
