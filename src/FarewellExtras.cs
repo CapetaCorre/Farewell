@@ -280,7 +280,7 @@ internal sealed class FarewellExtras : IDisposable
         // A) Game Speed / Slow-Motion Solo
         if (!m_pausedByEsc && !photoModeActive)
         {
-            float wantSpeed = Mathf.Clamp(cfg.SoloGameSpeed, 0.20f, 2.00f);
+            float wantSpeed = Mathf.Clamp(GrimmLab.SoloSpeed(cfg.SoloGameSpeed), 0.20f, 2.00f);
             if (Mathf.Abs(wantSpeed - 1.0f) > 0.02f)
             {
                 m_sandboxTimeApplied = true;

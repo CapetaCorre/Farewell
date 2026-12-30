@@ -94,6 +94,12 @@ public static class HordaSolo
         });
     }
 
+    internal static void ChangeState(GameState state)
+    {
+        ApplicationManager app = ApplicationManager.Instance;
+        if (app != null && s_miChangeState != null) s_miChangeState.Invoke(app, new object[] { state });
+    }
+
     public static void BackToMainMenu()
     {
         ApplicationManager app = ApplicationManager.Instance;
@@ -107,6 +113,7 @@ public static class HordaSolo
     {
         ApplicationManager app = ApplicationManager.Instance;
         if (app == null || campaign == null || level == null || s_miChangeState == null) return;
+        Missoes.Arm(-1);
         s_pickedCampaign = campaign;
         s_pendingWave = StartWaves[StartWaveIndex];
         Debug.Log("[Farewell/Horda] " + campaign.Style + " " + level.SceneName + ", onda " + s_pendingWave);
@@ -290,6 +297,14 @@ public static class HordaSolo
 
     // ---- Botao no menu principal ----
 
+    static MainMenuPanel s_cachedMainMenu;
+
+    internal static MainMenuPanel GetMainMenuPanel()
+    {
+        if (s_cachedMainMenu == null) s_cachedMainMenu = UnityEngine.Object.FindObjectOfType<MainMenuPanel>();
+        return s_cachedMainMenu;
+    }
+
     public static void Tick(bool enabled)
     {
         TickSkip();
@@ -297,29 +312,36 @@ public static class HordaSolo
         s_nextButtonCheck = Time.unscaledTime + 0.25f;
         ApplicationManager app = ApplicationManager.Instance;
         if (app == null || !(app.State is GameState_MainMenu)) return;
-        MainMenuPanel panel = UnityEngine.Object.FindObjectOfType<MainMenuPanel>();
-        if (panel == null || panel.PlayOfflineButton == null) return;
+        MainMenuPanel panel = GetMainMenuPanel();
+        if (panel == null || !EnsureMenuButton(panel, ButtonName, "HORDA SOLO", enabled, Open)) return;
+        Debug.Log("[Farewell/Horda] Botao no menu principal. Mapas: " + GetMaps().Count);
+    }
+
+    // Devolve true so quando acabou de criar o botao.
+    internal static bool EnsureMenuButton(MainMenuPanel panel, string name, string label, bool enabled, UnityAction onClick)
+    {
+        if (panel.PlayOfflineButton == null) return false;
         Transform parent = panel.PlayOfflineButton.transform.parent;
-        Transform existing = parent != null ? parent.Find(ButtonName) : null;
+        Transform existing = parent != null ? parent.Find(name) : null;
         if (existing != null)
         {
             if (existing.gameObject.activeSelf != enabled) existing.gameObject.SetActive(enabled);
             FitMenu(panel, parent as RectTransform);
-            return;
+            return false;
         }
-        if (parent == null || !enabled) return;
+        if (parent == null || !enabled) return false;
 
         GameObject clone = (GameObject)UnityEngine.Object.Instantiate(panel.PlayOfflineButton.gameObject);
-        clone.name = ButtonName;
+        clone.name = name;
         clone.transform.SetParent(parent, false);
         clone.transform.localScale = panel.PlayOfflineButton.transform.localScale;
         clone.transform.SetSiblingIndex(panel.PlayOfflineButton.transform.GetSiblingIndex() + 1);
-        SetLabel(clone, "HORDA SOLO");
+        SetLabel(clone, label);
         Button btn = clone.GetComponent<Button>();
         btn.onClick = new Button.ButtonClickedEvent();
-        btn.onClick.AddListener(Open);
+        btn.onClick.AddListener(onClick);
         clone.SetActive(true);
-        Debug.Log("[Farewell/Horda] Botao no menu principal. Mapas: " + GetMaps().Count);
+        return true;
     }
 
     // Com HORDA SOLO e MODS a lista passa do fim da tela: encolhe a partir do topo ate SAIR caber.
@@ -478,7 +500,7 @@ public sealed class HordaSoloPanel : PanelController
             HordaSolo.SetLabel(waveItem.gameObject, "ONDA INICIAL: " + HordaSolo.StartWaves[HordaSolo.StartWaveIndex]);
     }
 
-    static void SetTitle(Behaviour localize, Text label, string text)
+    internal static void SetTitle(Behaviour localize, Text label, string text)
     {
         if (localize != null) localize.enabled = false;
         if (label != null) label.text = text;

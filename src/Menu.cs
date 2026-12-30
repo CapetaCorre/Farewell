@@ -498,6 +498,7 @@ internal sealed class LuzMenu
     static readonly KeyCode[] MenuKeyChoices = { KeyCode.Insert, KeyCode.Home, KeyCode.Delete, KeyCode.F1, KeyCode.RightControl };
 
     readonly int[] selectedBotSlotCharIdx = new int[3];
+    int allySpawnIdx;
     int selectedGrimmSpawnIdx;
     string lastGameplayNotice = "";
 
@@ -1548,10 +1549,13 @@ internal sealed class LuzMenu
             BeginCard("SANDBOX, TROCA DE PERSONAGEM & BOT IA");
             LabelRow("Bloqueado fora de partida solo (proteção automática para salas multiplayer justas).", subTitleStyle);
             EndCard();
+            if (GrimmLab.CanUse) DrawGrimmLab();
             return;
         }
 
         if (extras == null) return;
+
+        DrawGrimmLab();
 
         // Troca de Personagem Mid-Game Solo
         BeginCard("TROCAR PERSONAGEM MID-GAME (SOLO)");
@@ -1674,6 +1678,41 @@ internal sealed class LuzMenu
             extras.ActivateAllDefenseAndTurretsSolo(out m);
             lastGameplayNotice = m;
         }
+        EndCard();
+    }
+
+    // Vale sozinho e na dupla local (jogador 1).
+    void DrawGrimmLab()
+    {
+        BeginCard("GRIMM ALIADO & MONTARIA  •  " + GrimmLab.AllyCount + "/" + GrimmLab.MaxAllies);
+        LabelRow("J vira aliado o Grimm na mira  •  K monta e desce  •  No controle: segure L3 e use o direcional (esquerda / cima)", subTitleStyle);
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("<", pillBtnStyle, GUILayout.Width(28), GUILayout.Height(25))) allySpawnIdx--;
+        GUILayout.Label(GrimmLab.DefinitionName(allySpawnIdx), badgeStyle, GUILayout.Height(25), GUILayout.ExpandWidth(true));
+        if (GUILayout.Button(">", pillBtnStyle, GUILayout.Width(28), GUILayout.Height(25))) allySpawnIdx++;
+        if (GUILayout.Button("Invocar aliado", pillGreenStyle, GUILayout.Width(112), GUILayout.Height(25)))
+        { string m; GrimmLab.SpawnAlly(allySpawnIdx, out m); lastGameplayNotice = m; }
+        if (GrimmLab.AllyCount > 0 && GUILayout.Button("Dispensar", pillBtnStyle, GUILayout.Width(88), GUILayout.Height(25)))
+        { GrimmLab.ClearAllies(); lastGameplayNotice = "Aliados dispensados."; }
+        GUILayout.EndHorizontal();
+        GrimmLab.AllyDamage = Slider("Dano dos aliados", GrimmLab.AllyDamage, 0.25f, 5f, "F2");
+        GrimmLab.AllyHealth = Slider("Vida dos aliados (próximos)", GrimmLab.AllyHealth, 1f, 15f, "F0");
+        EndCard();
+
+        BeginCard("AJUSTES DOS GRIMM (QUEM NASCER A PARTIR DE AGORA)");
+        GrimmLab.EnemyCount = Slider("Quantidade", GrimmLab.EnemyCount, 1f, 5f, "F1");
+        GrimmLab.EnemyHealth = Slider("Vida", GrimmLab.EnemyHealth, 0.25f, 5f, "F2");
+        GrimmLab.EnemyDamage = Slider("Dano", GrimmLab.EnemyDamage, 0.25f, 5f, "F2");
+        GrimmLab.EnemySpeed = Slider("Velocidade", GrimmLab.EnemySpeed, 0.5f, 2.5f, "F2");
+        GrimmLab.EnemySize = Slider("Tamanho", GrimmLab.EnemySize, 0.5f, 2.5f, "F2");
+        if (GrimmLab.IsTuned && GUILayout.Button("Voltar tudo ao normal", pillBtnStyle, GUILayout.Height(25))) GrimmLab.ResetTuning();
+        EndCard();
+
+        BeginCard("DESAFIO & CÂMERA");
+        GrimmLab.NoAura = SwitchRow(GrimmLab.NoAura, "Sem aura: todo golpe tira vida e nada regenera");
+        GrimmLab.RespawnSeconds = Mathf.Round(Slider("Tempo para renascer (0 = do jogo)", GrimmLab.RespawnSeconds, 0f, 60f, "F0"));
+        FirstPerson.Enabled = SwitchRow(FirstPerson.Enabled, "Primeira pessoa (N, ou L3 + direita)");
+        GrimmLab.SlowMotion = SwitchRow(GrimmLab.SlowMotion, "Câmera lenta (L, ou L3 + baixo)");
         EndCard();
     }
 

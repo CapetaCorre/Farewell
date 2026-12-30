@@ -717,6 +717,18 @@ float4 PSWorldLighting(VSOut i) : SV_TARGET
     float wetness = saturate(WeatherParams.w);
     float lightning = saturate(Reserved1.w);
 
+    // Neve acumulada (umidade negativa): cobre o que olha para cima, com falhas irregulares.
+    float snow = saturate(-WeatherParams.w);
+    [branch]
+    if (snow > 0.001)
+    {
+        float sn = ValueNoise(worldPos.xz * 0.45) * 0.6 + ValueNoise(worldPos.xz * 1.9) * 0.4;
+        float cover = smoothstep(0.38, 0.72, worldNormal.y + (sn - 0.5) * 0.35) * smoothstep(0.0, 0.25, snow * 1.25 - sn)
+                    * (1.0 - uiMask) * (1.0 - skinMask) * (1.0 - smoothstep(140.0, 260.0, worldDist));
+        float3 snowTint = lerp(float3(1.0, 1.0, 1.03), float3(0.58, 0.70, 1.0), night);
+        col = lerp(col, snowTint * (Luma(col) * lerp(1.5, 3.0, night) + lerp(0.22, 0.035, night)), cover * 0.94);
+    }
+
     if (wetness > 0.001)
     {
         // Chao molhado so escurece. Somar luz aqui deixava tudo com cara de neve.

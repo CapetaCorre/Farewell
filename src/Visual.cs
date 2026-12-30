@@ -535,6 +535,11 @@ internal sealed class LuzPostFX : MonoBehaviour
 
     float currentRain;
     float currentWetness;
+    float currentSnow;
+    GameObject snowObj;
+    ParticleSystem snowPS;
+    Material snowMat;
+    Texture2D snowTex;
     float weatherTimer;
     bool weatherTimerInit;
     float lightningTimer = 7f;
@@ -828,6 +833,39 @@ internal sealed class LuzPostFX : MonoBehaviour
         vol.z = new ParticleSystem.MinMaxCurve(vz);
     }
 
+    // Neve da missao: flocos lentos em volta da camera; o acumulo no chao e feito no shader.
+    void UpdateSnow3D()
+    {
+        if (currentSnow <= 0.01f || !cam)
+        {
+            SetEmissionRate(snowPS, 0f);
+            return;
+        }
+        if (!snowPS)
+        {
+            Shader sh = Shader.Find("Particles/Alpha Blended");
+            if (!sh) sh = Shader.Find("Sprites/Default");
+            if (!sh) return;
+            if (!snowTex) snowTex = CreateMistTex();
+            if (!snowMat)
+            {
+                snowMat = new Material(sh) { mainTexture = snowTex };
+                SetTint(snowMat, new Color(0.62f, 0.66f, 0.72f, 0.75f));
+            }
+            snowObj = new GameObject("Farewell_Snow");
+            snowPS = snowObj.AddComponent<ParticleSystem>();
+            ConfigureRainEmitter(snowObj, snowPS, new Vector3(46f, 12f, 46f), 7f, 0.085f, 6000, 1f, snowMat);
+            snowObj.GetComponent<ParticleSystemRenderer>().renderMode = ParticleSystemRenderMode.Billboard;
+            var vol = snowPS.velocityOverLifetime;
+            vol.x = new ParticleSystem.MinMaxCurve(-1.6f, 0.4f);
+            vol.y = new ParticleSystem.MinMaxCurve(-2.6f, -1.5f);
+            vol.z = new ParticleSystem.MinMaxCurve(-1.1f, 0.6f);
+        }
+        snowObj.transform.position = cam.transform.position + Vector3.up * 7f;
+        SetEmissionRate(snowPS, currentSnow * 850f);
+        if (!snowPS.isPlaying) snowPS.Play();
+    }
+
     void UpdateRain3D()
     {
         if (currentRain <= 0.01f || cfg == null || !cfg.RainParticles)
@@ -909,6 +947,9 @@ internal sealed class LuzPostFX : MonoBehaviour
 
         // A chuva engrossa em ~3 s. O chao molha antes e as pocas enchem aos poucos ate completar:
         // chuva fraca ~70 s, forte ~40 s, tempestade ~25 s. Depois da chuva, secam em ate ~2 min.
+        bool snowing = Missoes.Snow;
+        currentSnow = Mathf.MoveTowards(currentSnow, snowing ? 1f : 0f, dt * 0.2f);
+        if (snowing) targetRain = 0f;
         currentRain = Mathf.MoveTowards(currentRain, targetRain, dt * 0.35f);
         float targetWet = targetRain > 0.05f ? Mathf.Clamp01(0.32f + targetRain * 0.68f) : 0f;
         float wetRate = targetWet > currentWetness ? (cfg.WeatherMode == 3 ? 0.040f : (cfg.WeatherMode == 2 ? 0.021f : 0.008f)) : 0.0083f;
@@ -938,6 +979,7 @@ internal sealed class LuzPostFX : MonoBehaviour
         }
 
         UpdateRain3D();
+        UpdateSnow3D();
     }
 
     public void UpdateConfig(LuzConfig config)
@@ -1082,7 +1124,7 @@ internal sealed class LuzPostFX : MonoBehaviour
                 cfg.EnableEmissive ? cfg.EmissiveBoost : 0f,
                 cfg.EnableVolumetricFog ? cfg.VolumetricFogDensity : 0f,
                 cfg.RainParticles ? currentRain : 0f,
-                cfg.EnableWetReflection ? Mathf.Max(cfg.Wetness, currentWetness) : 0f)
+                currentSnow > 0.001f ? -currentSnow : cfg.EnableWetReflection ? Mathf.Max(cfg.Wetness, currentWetness) : 0f)
         };
     }
 
@@ -1110,6 +1152,9 @@ internal sealed class LuzPostFX : MonoBehaviour
         if (farRainObj) { UnityEngine.Object.Destroy(farRainObj); farRainObj = null; farRainPS = null; }
         if (mistObj) { UnityEngine.Object.Destroy(mistObj); mistObj = null; mistPS = null; }
         if (splashObj) { UnityEngine.Object.Destroy(splashObj); splashObj = null; splashPS = null; }
+        if (snowObj) { UnityEngine.Object.Destroy(snowObj); snowObj = null; snowPS = null; }
+        if (snowMat) { UnityEngine.Object.Destroy(snowMat); snowMat = null; }
+        if (snowTex) { UnityEngine.Object.Destroy(snowTex); snowTex = null; }
         if (rainMat) { UnityEngine.Object.Destroy(rainMat); rainMat = null; }
         if (farRainMat) { UnityEngine.Object.Destroy(farRainMat); farRainMat = null; }
         if (mistMat) { UnityEngine.Object.Destroy(mistMat); mistMat = null; }

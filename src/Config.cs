@@ -248,6 +248,7 @@ internal sealed class LuzConfig
 
     public void Save(string path)
     {
+        if (DuplaLocal.IsSecond) return;
         try
         {
             var inv = CultureInfo.InvariantCulture;

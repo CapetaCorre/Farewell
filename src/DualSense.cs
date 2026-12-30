@@ -7,47 +7,60 @@ using UnityEngine;
 
 internal sealed class DualSenseManager
 {
-    DualSenseDevice device;
+    readonly List<DualSenseDevice> devices = new List<DualSenseDevice>();
     float nextScan;
 
-    public bool Connected { get { return device != null && device.IsConnected; } }
+    // So o controle deste jogador recebe vibracao, luz e gatilhos; o outro e da segunda copia do jogo.
+    DualSenseDevice Mine
+    {
+        get
+        {
+            if (DuplaLocal.Active) return DuplaLocal.MyPad() as DualSenseDevice;
+            DualSenseDevice active = InputManager.ActiveDevice as DualSenseDevice;
+            return active != null && devices.Contains(active) ? active : devices.Count > 0 ? devices[0] : null;
+        }
+    }
+
+    public bool Connected { get { return devices.Count > 0; } }
 
     public void Update()
     {
-        if (device != null && !device.IsConnected)
-        {
-            DetachCurrent();
-        }
+        for (int i = devices.Count - 1; i >= 0; i--)
+            if (!devices[i].IsConnected) Detach(i);
 
-        if (device == null && Time.realtimeSinceStartup >= nextScan)
+        if (Time.realtimeSinceStartup < nextScan) return;
+        nextScan = Time.realtimeSinceStartup + 2f;
+        ApplicationManager app = ApplicationManager.Instance;
+        if (devices.Count == 0 || app == null || !(app.State is GameState_Main))
         {
-            nextScan = Time.realtimeSinceStartup + 2f;
-            DualSenseHid hid = DualSenseHid.TryOpen();
-            if (hid != null)
+            DualSenseHid hid;
+            while ((hid = DualSenseHid.TryOpen(IsOpen)) != null)
             {
-                device = new DualSenseDevice(hid);
+                DualSenseDevice device = new DualSenseDevice(hid);
+                devices.Add(device);
                 InputManager.AttachDevice(device);
-                DetachDuplicateUnityDevices();
                 Debug.Log("[Luz] DualSense PS5 conectado (" + (hid.IsBluetooth ? "Bluetooth" : "USB") + ")");
             }
         }
-        else if (device != null && Time.realtimeSinceStartup >= nextScan)
-        {
-            nextScan = Time.realtimeSinceStartup + 2f;
-            DetachDuplicateUnityDevices();
-        }
+        if (devices.Count > 0) DetachDuplicateUnityDevices();
+    }
+
+    bool IsOpen(string path)
+    {
+        foreach (DualSenseDevice d in devices) if (d.Path == path) return true;
+        return false;
     }
 
     public void UpdateGameplay(PlayerCharacter local, LuzConfig cfg)
     {
-        if (device == null || !device.IsConnected) return;
-        device.UpdateGameplay(local, cfg);
+        DualSenseDevice device = Mine;
+        if (device != null && device.IsConnected) device.UpdateGameplay(local, cfg);
     }
 
     public void Pulse(float left, float right, float duration)
     {
-        if (device == null || !device.IsConnected) return;
-        device.TriggerExternalPulse(left, right, duration);
+        DualSenseDevice device = Mine;
+        if (device != null && device.IsConnected) device.TriggerExternalPulse(left, right, duration);
     }
 
     void DetachDuplicateUnityDevices()
@@ -55,7 +68,7 @@ internal sealed class DualSenseManager
         var toDetach = new List<InputDevice>();
         foreach (InputDevice d in InputManager.Devices)
         {
-            if (d == null || d == device) continue;
+            if (d == null || d is DualSenseDevice) continue;
             string n = (d.Name ?? "") + " " + (d.Meta ?? "");
             if (n.IndexOf("Wireless Controller", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 n.IndexOf("DualSense", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -70,18 +83,18 @@ internal sealed class DualSenseManager
         }
     }
 
-    void DetachCurrent()
+    void Detach(int index)
     {
-        if (device == null) return;
+        DualSenseDevice device = devices[index];
+        devices.RemoveAt(index);
         try { InputManager.DetachDevice(device); } catch { }
         device.Dispose();
-        device = null;
         Debug.Log("[Luz] DualSense PS5 desconectado");
     }
 
     public void Dispose()
     {
-        DetachCurrent();
+        for (int i = devices.Count - 1; i >= 0; i--) Detach(i);
     }
 }
 
@@ -116,12 +129,15 @@ internal sealed class DualSenseDevice : InputDevice
     byte sentR, sentG, sentB;
     float nextOutputTime;
 
+    bool wroteOutput;
+
     public bool IsConnected { get { return hid != null && hid.IsConnected; } }
+    public string Path { get { return hid != null ? hid.Path : ""; } }
 
     public DualSenseDevice(DualSenseHid hid) : base("PlayStation 5 DualSense")
     {
         this.hid = hid;
-        Meta = "Sony DualSense HID (" + (hid.IsBluetooth ? "Bluetooth" : "USB") + ")";
+        Meta = "Sony DualSense HID (" + (hid.IsBluetooth ? "Bluetooth" : "USB") + ") #" + ((uint)(hid.Path ?? "").GetHashCode()).ToString("x8");
 
         AddControl(InputControlType.LeftStickLeft, "Left Stick Left", 0.15f, 0.95f);
         AddControl(InputControlType.LeftStickRight, "Left Stick Right", 0.15f, 0.95f);
@@ -327,6 +343,7 @@ internal sealed class DualSenseDevice : InputDevice
         sentR = ledR; sentG = ledG; sentB = ledB;
         nextOutputTime = now + 0.016f;
 
+        wroteOutput = true;
         hid.SendOutput(outLeft, outRight, r2Mode, r2p1, r2p2, r2p3, l2Mode, l2p1, l2p2, ledR, ledG, ledB);
     }
 
@@ -357,7 +374,7 @@ internal sealed class DualSenseDevice : InputDevice
     {
         if (hid != null)
         {
-            if (hid.IsConnected)
+            if (hid.IsConnected && wroteOutput)
                 hid.SendOutput(0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 80, 220);
             hid.Dispose();
         }
@@ -398,11 +415,13 @@ internal sealed class DualSenseHid : IDisposable
     Thread readThread;
     Thread writeThread;
 
+    public string Path { get; private set; }
     public bool IsBluetooth { get { return isBt; } }
     public bool IsConnected { get { return running; } }
 
-    DualSenseHid(IntPtr handle, int inputLen, int outputLen, bool isBt)
+    DualSenseHid(string path, IntPtr handle, int inputLen, int outputLen, bool isBt)
     {
+        Path = path;
         this.handle = handle;
         this.inputLen = inputLen;
         this.outputLen = outputLen;
@@ -605,7 +624,7 @@ internal sealed class DualSenseHid : IDisposable
         try { writeSignal.Close(); } catch { }
     }
 
-    public static DualSenseHid TryOpen()
+    public static DualSenseHid TryOpen(Predicate<string> skip)
     {
         Guid hidGuid;
         HidD_GetHidGuid(out hidGuid);
@@ -632,7 +651,7 @@ internal sealed class DualSenseHid : IDisposable
 
                     IntPtr pathPtr = new IntPtr(detailBuf.ToInt64() + 4);
                     string path = Marshal.PtrToStringAuto(pathPtr);
-                    if (string.IsNullOrEmpty(path)) continue;
+                    if (string.IsNullOrEmpty(path) || (skip != null && skip(path))) continue;
 
                     IntPtr h = CreateFile(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
                     if (h == INVALID_HANDLE_VALUE) continue;
@@ -659,7 +678,7 @@ internal sealed class DualSenseHid : IDisposable
                         }
 
                         bool bt = inLen >= 78 || path.IndexOf("{00001124-0000-1000-8000-00805f9b34fb}", StringComparison.OrdinalIgnoreCase) >= 0;
-                        return new DualSenseHid(h, inLen, outLen, bt);
+                        return new DualSenseHid(path, h, inLen, outLen, bt);
                     }
                     CloseHandle(h);
                 }

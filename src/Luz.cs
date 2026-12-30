@@ -28,7 +28,7 @@ public static class FarewellPlugin
 
 public sealed class Farewell : MonoBehaviour
 {
-    public const string BuildId = "v1.5.2";
+    public const string BuildId = "v2.0.0";
 
     public static Farewell ActiveInstance { get; private set; }
     public static bool IsGraphicsModuleActive { get { return s_graphicsEnabled; } }
@@ -129,6 +129,7 @@ public sealed class Farewell : MonoBehaviour
         directory = Path.Combine(Application.dataPath, "Farewell");
         configPath = Path.Combine(Application.dataPath, "Farewell_Config.ini");
         cfg.Load(configPath);
+        if (DuplaLocal.LightGraphics) cfg.VisualEnabled = false;
         skins.Initialize(directory);
         randomizer.Initialize(directory);
         randomizer.OnRollNotice = msg => Notify(msg);
@@ -265,6 +266,11 @@ public sealed class Farewell : MonoBehaviour
             NativeGraphicsMenu.Apply(m_harmony);
             UpgradeGuard.Apply(m_harmony);
             HordaSolo.Apply(m_harmony);
+            DuplaLocal.Apply(m_harmony);
+            GrimmLab.Apply(m_harmony);
+            Missoes.Apply(m_harmony);
+            FirstPerson.Apply(m_harmony);
+            GrimmLab.LuzBehaviourNotify = Notify;
             LithiumPatches.Enabled = s_graphicsEnabled && cfg.EnableLithiumPatches;
             LithiumPatches.Apply(m_harmony);
         }
@@ -305,6 +311,8 @@ public sealed class Farewell : MonoBehaviour
         photo.DodgeTrailDuration = cfg.DodgeTrailDuration;
     }
 
+    void OnApplicationQuit() { DuplaLocal.Shutdown(); }
+
     void Update()
     {
         try { UpdateCore(); }
@@ -326,6 +334,10 @@ public sealed class Farewell : MonoBehaviour
         }
         if (s_graphicsEnabled && cfg.VisualEnabled) visual.TickSun(cfg);
         HordaSolo.Tick(s_soloEnabled);
+        DuplaLocal.Tick(s_coopEnabled);
+        GrimmLab.Tick(s_soloEnabled, menu.Open || photo.IsPhotoModeActive);
+        Missoes.Tick(s_soloEnabled);
+        FirstPerson.Tick(!s_soloEnabled || photo.IsPhotoModeActive);
 
         ApplicationManager app = ApplicationManager.Instance;
         GameState curState = app != null ? app.State : null;
@@ -782,7 +794,12 @@ public sealed class Farewell : MonoBehaviour
             if (s_coopEnabled && preview) duo.DrawPreview();
             else if (local && cameraInGame)
             {
-                if (s_soloEnabled) extras.DrawOverlay(cfg, cameraInGame);
+                if (s_soloEnabled)
+                {
+                    extras.DrawOverlay(cfg, cameraInGame);
+                    GrimmLab.Draw(cameraInGame);
+                    Missoes.Draw();
+                }
                 if (Time.timeScale > 0 || (s_soloEnabled && extras.IsSoloPauseActive && !photo.IsPhotoModeActive))
                 {
                     if (s_coopEnabled) duo.Draw(cameraInGame);
@@ -853,6 +870,10 @@ public sealed class Farewell : MonoBehaviour
         ping.Dispose();
         skinSync.Dispose();
         dualSense.Dispose();
+        FirstPerson.Leave();
+        GrimmLab.Shutdown();
+        Missoes.Reset();
+        DuplaLocal.Shutdown();
         Debug.Log("[Luz] parado");
     }
 }

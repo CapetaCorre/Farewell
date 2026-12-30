@@ -803,6 +803,7 @@ internal sealed class SkinThemesManager
 
     public void SavePresets()
     {
+        if (DuplaLocal.IsSecond) return;
         try
         {
             var inv = CultureInfo.InvariantCulture;
@@ -865,6 +866,7 @@ internal sealed class SkinThemesManager
 
     public void SaveArmory()
     {
+        if (DuplaLocal.IsSecond) return;
         try
         {
             var inv = CultureInfo.InvariantCulture;

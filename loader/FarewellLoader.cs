@@ -274,6 +274,10 @@ public static class FarewellLoader
         Application.Quit();
     }
 
+    // Segunda copia do jogo (2 jogadores): usa os arquivos da primeira sem gravar nada.
+    static readonly bool s_secondCopy = Array.Exists(Environment.GetCommandLineArgs(),
+        delegate(string a) { return a.StartsWith("-farewell-p2=", StringComparison.Ordinal); });
+
     static string GetBootLockPath()
     {
         return Path.Combine(Path.Combine(Application.dataPath, "Farewell"), "farewell.booting.lock");
@@ -281,7 +285,7 @@ public static class FarewellLoader
 
     static void WriteBootLock(ModRecord rec)
     {
-        if (rec == null) return;
+        if (rec == null || s_secondCopy) return;
         try
         {
             string lockPath = GetBootLockPath();
@@ -300,6 +304,7 @@ public static class FarewellLoader
 
     static void TryDeleteBootLock()
     {
+        if (s_secondCopy) { s_bootLockCleared = true; return; }
         try
         {
             string lockPath = GetBootLockPath();
@@ -371,7 +376,7 @@ public static class FarewellLoader
         DiscoverMods();
 
         string lockPath = GetBootLockPath();
-        if (File.Exists(lockPath))
+        if (!s_secondCopy && File.Exists(lockPath))
         {
             string suspectId = "";
             string suspectDll = "";
@@ -462,7 +467,7 @@ public static class FarewellLoader
         {
             Id = "farewell",
             Name = "Farewell Host",
-            Version = "1.5.0",
+            Version = "2.0.0",
             Side = "client-only",
             RequiresRestart = true,
             DllPath = s_farewellHostDllPath,
@@ -499,6 +504,7 @@ public static class FarewellLoader
 
     static void SaveIni()
     {
+        if (s_secondCopy) return;
         if (string.IsNullOrEmpty(s_iniPath)) return;
         try
         {
@@ -533,7 +539,7 @@ public static class FarewellLoader
         {
             Id = id,
             Name = name,
-            Version = "1.5.2",
+            Version = "2.0.0",
             Side = "client-only",
             RequiresRestart = false,
             IsVirtualModule = true,

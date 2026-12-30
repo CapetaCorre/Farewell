@@ -123,15 +123,33 @@ Mesmo sem chuva, o SSR geral tratava as folhas de capim como piso liso e copiava
 
 Visto em partida: defesa começando na 5 e pulando para a 10 com as quatro estações ligadas, vitória e derrota voltando ao menu, infinita pulando da 1 para a 25 no meio da luta e para a 10 durante a contagem. Nenhuma exceção no log. FPS em Forever Fall na tempestade, em combate: 95 a 98.
 
-## O que o GVK tinha e o Farewell ainda não tem
+## Depois da 1.5.2: dupla local, Grimm aliado e missões extras
 
-Lista para o usuário escolher, tirada da documentação e dos textos das DLLs em `backup/GVK_Legacy`. O GVK fica só como referência de ideia; o código é nosso.
+Ainda sem commit e sem número de versão novo. Arquivos novos: `src/DuplaLocal.cs`, `src/GrimmLab.cs` (inclui a primeira pessoa) e `src/Missoes.cs`.
 
-- Horda e combate: multiplicador e máximo de Grimm, vida, dano, velocidade e tamanho dos Grimm, Grimm aliado, montar em Grimm, modo sem aura, tempo de renascer.
-- Missões extras: quatro no GVK (Trailer Vermelho na neve, limpeza na Floresta Esmeralda, caça a fantasmas e Beowolves mutantes em Mountain Glenn).
-- Câmera: primeira pessoa, espectador, câmera lenta por tecla.
-- Diversão: cabeção, chibi, escala da personagem, câmera invertida.
-- Utilidades: cronômetro, atalhos para comandos, trocar músicas e sons, tela dividida (`SplitScreenMod.dll`, a mais cara de fazer).
+- Dupla local: segunda cópia do jogo mais sala Photon privada. A cópia 2 nunca grava o save. A janela do jogador 1 fica sem borda durante a dupla e volta ao que era no fim.
+- `Damage` roda na cópia dona da vítima. Por isso aliados, ajustes, missão atual e texto do topo vão para a cópia 2 pelo evento Photon 177.
+- Golpe de Grimm é feito para a aura do jogador (500 a 1500). O aliado recebe seis vezes a vida, senão morre no primeiro.
+- Missões: com uma armada, `GameChallengeAction.OnActivated` não roda e as ondas de `Missoes.cs` assumem. O bloqueio só vale em sala offline ou na dupla local.
+- Neve: `WeatherParams.w` negativo no shader. Só aparece com o módulo Gráficos ligado.
+- Na horda, `AreAllPlayersDead` encerrava a partida antes do tempo de renascer. Com um tempo escolhido no painel, isso não acontece mais.
+- F1 a F11 já têm função em outros módulos. As teclas novas são J, K, L e N.
+
+Visto em partida, com um controle simulado: as quatro missões abrindo, vitória e derrota por tempo, a missão da neve completa nos dois monitores, aliados lutando, montaria, sem aura, renascimento e primeira pessoa. Falta testar com controles físicos, dois DualSense, jogador 2 no teclado, queda de internet no meio da partida e só um monitor ligado. As ondas foram vencidas por comando de teste, então a dificuldade das missões ainda precisa ser jogada.
+
+Do GVK, ainda não temos: cabeção, chibi, escala da personagem, câmera invertida, cronômetro, atalhos para comandos e troca de músicas e sons.
+
+## Versão 2.0.0 (auditoria de código e lançamento)
+
+- Versão consolidada para `2.0.0` (`Luz.BuildId`, `FarewellLoader.cs`, `farewell_description.txt`), com pacote distribuível `pacote/Farewell_v2.0.0.zip`.
+- Correções de auditoria aplicadas sem alterar comportamento de gameplay:
+  - `src/HordaSolo.cs` e `src/Missoes.cs`: cache de `MainMenuPanel` (`GetMainMenuPanel()`) evitando `FindObjectOfType` a cada 0,25s no menu principal.
+  - `src/DuplaLocal.cs`: cache de `MyPad()` evitando alocação de listas por frame em `PrefixActiveDevice` e `DualSenseManager.Mine`; validação de tamanho e `CultureInfo.InvariantCulture` em `Parse()`; `Dispose()` em `StopChild()`; checagens de nulo em `PhotonNetwork.room`, `s_fiActive`, `s_window` e `Farewell.ActiveInstance`.
+  - `src/GrimmLab.cs`: checagem única de `FindSaddle` por montaria (`s_saddleSearched`), limpeza de `s_ownHealth` ao remover aliados mortos, distância ao quadrado em `PostfixAggro` e `Nearest`, cache estático de `FieldInfo[]` em `FirstPerson`, reset de `SlowMotion` / `Time.timeScale` na troca de cena e `Shutdown()` chamado em `Farewell.OnDisable()`, além de checagens defensivas de nulo.
+  - `src/Missoes.cs`: `HashSet<GrimmCharacter>` (`s_aliveSet`) para lookup O(1) em `PostfixIdle`, cache da string do HUD evitando alocações por frame, limpeza periódica de inimigos destruídos em `s_ghosts`, cache de `LevelDefinition` e `Text[]` em `MissoesPanel`, reuso de `NavMeshPath` em `SpawnPoint` e validação de índice em `Start()`.
+  - `src/Visual.cs`: reuso de `snowTex` e `snowMat` entre recriações de partícula para evitar vazamento de recursos GPU.
+  - `src/DualSense.cs`: proteções contra `hid` ou `Path` nulos e predicado `skip` nulo em `TryOpen`.
+- `README.md` reescrito para a versão 2.0 sem referências ao GVK, documentando apenas o loader próprio e os recursos ativos.
 
 ## Pendências
 
