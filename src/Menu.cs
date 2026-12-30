@@ -749,17 +749,20 @@ internal sealed class LuzMenu
     {
         BeginCard("TEMPO & DESEMPENHO");
         cfg.DisableVSync = SwitchRow(cfg.DisableVSync, "Desativar sincronização vertical");
-        cfg.DayNightCycle = SwitchRow(cfg.DayNightCycle, "Ciclo Dia/Noite Acelerado");
+        cfg.SetDayNightCycle(SwitchRow(cfg.DayNightCycle, "Ciclo Dia/Noite Acelerado"));
+        if (!cfg.DayNightCycle)
+            cfg.HoldTimeOfDay = SwitchRow(cfg.HoldTimeOfDay, "Manter horário parado (OFF = luz do mapa)");
 
         int hh = Mathf.FloorToInt(cfg.TimeOfDay);
         int mm = Mathf.FloorToInt((cfg.TimeOfDay - hh) * 60f);
         GUILayout.BeginHorizontal(GUILayout.Height(26));
         LabelRow("Hora: " + hh.ToString("00") + ":" + mm.ToString("00"), lblStyle, GUILayout.Width(92));
-        cfg.TimeOfDay = GlassSlider(cfg.TimeOfDay,0f,23.99f);
-        if (GUILayout.Button("6h", pillBtnStyle, GUILayout.Width(34), GUILayout.Height(22))) cfg.TimeOfDay = 6f;
-        if (GUILayout.Button("12h", pillBtnStyle, GUILayout.Width(38), GUILayout.Height(22))) cfg.TimeOfDay = 12f;
-        if (GUILayout.Button("18h", pillBtnStyle, GUILayout.Width(38), GUILayout.Height(22))) cfg.TimeOfDay = 18f;
-        if (GUILayout.Button("23h", pillBtnStyle, GUILayout.Width(38), GUILayout.Height(22))) cfg.TimeOfDay = 23f;
+        float pickedHour = GlassSlider(cfg.TimeOfDay,0f,23.99f);
+        if (Mathf.Abs(pickedHour - cfg.TimeOfDay) > 0.001f) cfg.SetTimeOfDay(pickedHour);
+        if (GUILayout.Button("6h", pillBtnStyle, GUILayout.Width(34), GUILayout.Height(22))) cfg.SetTimeOfDay(6f);
+        if (GUILayout.Button("12h", pillBtnStyle, GUILayout.Width(38), GUILayout.Height(22))) cfg.SetTimeOfDay(12f);
+        if (GUILayout.Button("18h", pillBtnStyle, GUILayout.Width(38), GUILayout.Height(22))) cfg.SetTimeOfDay(18f);
+        if (GUILayout.Button("23h", pillBtnStyle, GUILayout.Width(38), GUILayout.Height(22))) cfg.SetTimeOfDay(23f);
         GUILayout.EndHorizontal();
 
         if (cfg.DayNightCycle)
@@ -769,7 +772,7 @@ internal sealed class LuzMenu
         BeginCard("SOL & ATMOSFERA");
         cfg.SunIntensity = Slider("Intensidade do Sol", cfg.SunIntensity, 0.2f, 2.0f);
         cfg.SunTempKelvin = Slider("Temperatura (K)", cfg.SunTempKelvin, 3000f, 9000f, "F0");
-        if (!cfg.DayNightCycle)
+        if (!cfg.UsesTimeOfDay)
         {
             cfg.DynamicSun = SwitchRow(cfg.DynamicSun, "Sol Dinâmico (girar apenas)");
             if (cfg.DynamicSun)
@@ -822,6 +825,9 @@ internal sealed class LuzMenu
         cfg.DofIntensity = Slider("DoF (Desfoque Fundo)", cfg.DofIntensity, 0f, 1.0f);
         cfg.DofFocusDist = Slider("DoF Distância Foco", cfg.DofFocusDist, 2f, 40f, "F1");
         cfg.ChromaticAb = Slider("Aberração Cromática", cfg.ChromaticAb, 0f, 1.0f);
+        EndCard();
+        BeginCard("RESOLUÇÃO INTERNA");
+        cfg.RenderResolution = PillSegmented(cfg.RenderResolution, RenderScale.Names);
         EndCard();
         BeginCard("RECONSTRUÇÃO 3D");
         cfg.NeuralRenderMode = PillSegmented(cfg.NeuralRenderMode, NeuralNames);
@@ -1189,7 +1195,7 @@ internal sealed class LuzMenu
 
         // 4) RASTRO DE ESQUIVA (AURA) E REPLAY
         BeginCard("RASTRO DE ESQUIVA (AURA) & REPLAY");
-        cfg.PhotoReplayBufferEnabled = SwitchRow(cfg.PhotoReplayBufferEnabled, "Gravar buffer de replay 5s (Modo Foto solo)");
+        cfg.PhotoReplayBufferEnabled = SwitchRow(cfg.PhotoReplayBufferEnabled, "Gravar replay 5s (Modo Foto solo)");
         cfg.DodgeTrailEnabled = SwitchRow(cfg.DodgeTrailEnabled, "Fitas de aura na esquiva");
         if (cfg.DodgeTrailEnabled)
         {
@@ -1652,17 +1658,17 @@ internal sealed class LuzMenu
         EndCard();
 
         // Survival / Horde Waves & Turrets
-        BeginCard("SURVIVAL / HORDE  •  WAVES & DEFESAS");
+        BeginCard("HORDA  •  ONDAS E DEFESAS");
         GUILayout.BeginHorizontal();
-        if (GUILayout.Button("Wave 10", pillBtnStyle, GUILayout.Height(25)))
+        if (GUILayout.Button("Onda 10", pillBtnStyle, GUILayout.Height(25)))
         { string m; extras.JumpToSurvivalWaveSolo(10, out m); lastGameplayNotice = m; }
-        if (GUILayout.Button("Wave 25", pillBtnStyle, GUILayout.Height(25)))
+        if (GUILayout.Button("Onda 25", pillBtnStyle, GUILayout.Height(25)))
         { string m; extras.JumpToSurvivalWaveSolo(25, out m); lastGameplayNotice = m; }
-        if (GUILayout.Button("Wave 50", pillBtnStyle, GUILayout.Height(25)))
+        if (GUILayout.Button("Onda 50", pillBtnStyle, GUILayout.Height(25)))
         { string m; extras.JumpToSurvivalWaveSolo(50, out m); lastGameplayNotice = m; }
         GUILayout.EndHorizontal();
         GUILayout.Space(4);
-        if (GUILayout.Button("Ativar / Reparar Security Nodes & Turrets", pillActiveStyle, GUILayout.Height(26)))
+        if (GUILayout.Button("Ativar / Reparar Estações e Canhões", pillActiveStyle, GUILayout.Height(26)))
         {
             string m;
             extras.ActivateAllDefenseAndTurretsSolo(out m);

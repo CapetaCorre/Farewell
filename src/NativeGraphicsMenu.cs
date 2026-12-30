@@ -935,6 +935,14 @@ internal sealed class FarewellGraphicsPanelController : PanelController
             list.Add(new RowSpec
             {
                 Kind = RowKind.Cycler,
+                Label = "Resolução Interna",
+                Tooltip = "[Impacto GPU: Alto]  •  Ajuste instantâneo  •  Desenha a cena e os reflexos acima da sua tela e reduz no fim. Precisa dos shaders ligados.",
+                GetValueText = delegate { return RenderScale.Names[Mathf.Clamp(cfg.RenderResolution, 0, RenderScale.Names.Length - 1)]; },
+                OnStep = delegate(int dir) { cfg.RenderResolution = (cfg.RenderResolution + RenderScale.Names.Length + dir) % RenderScale.Names.Length; }
+            });
+            list.Add(new RowSpec
+            {
+                Kind = RowKind.Cycler,
                 Label = "Reconstrução 3D / IA",
                 Tooltip = "[Impacto GPU: Médio]  •  Ajuste instantâneo  •  Seleciona o filtro de nitidez e reconstrução neural (incluindo Anime4K 2x).",
                 GetValueText = delegate { return NeuralNames[Mathf.Clamp(cfg.NeuralRenderMode, 0, NeuralNames.Length - 1)]; },
@@ -1016,9 +1024,9 @@ internal sealed class FarewellGraphicsPanelController : PanelController
             {
                 Kind = RowKind.Toggle,
                 Label = "Ciclo Dia / Noite",
-                Tooltip = "[Impacto GPU: Baixo]  •  Ajuste instantâneo  •  Avança o horário do sol continuamente durante a partida.",
+                Tooltip = "[Impacto GPU: Baixo]  •  Ajuste instantâneo  •  Avança o horário do sol durante a partida. Desligado, o horário fica parado.",
                 GetBool = delegate { return cfg.DayNightCycle; },
-                SetBool = delegate(bool v) { cfg.DayNightCycle = v; }
+                SetBool = delegate(bool v) { cfg.SetDayNightCycle(v); }
             });
             list.Add(new RowSpec
             {
@@ -1027,7 +1035,7 @@ internal sealed class FarewellGraphicsPanelController : PanelController
                 Tooltip = "[Impacto GPU: Nenhum]  •  Ajuste instantâneo  •  Define o horário do sol no mapa de 00:00 até 23:00.",
                 StepNormalized = 1f / 23f,
                 GetNormalized = delegate { return Mathf.Clamp01(cfg.TimeOfDay / 23f); },
-                SetNormalized = delegate(float t) { cfg.TimeOfDay = Mathf.Round(Mathf.Clamp01(t) * 23f); },
+                SetNormalized = delegate(float t) { cfg.SetTimeOfDay(Mathf.Round(Mathf.Clamp01(t) * 23f)); },
                 GetValueText = delegate { return Mathf.Clamp(Mathf.RoundToInt(cfg.TimeOfDay), 0, 23).ToString("00") + ":00"; }
             });
             list.Add(new RowSpec

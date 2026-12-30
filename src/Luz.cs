@@ -28,7 +28,7 @@ public static class FarewellPlugin
 
 public sealed class Farewell : MonoBehaviour
 {
-    public const string BuildId = "v1.5.1";
+    public const string BuildId = "v1.5.2";
 
     public static Farewell ActiveInstance { get; private set; }
     public static bool IsGraphicsModuleActive { get { return s_graphicsEnabled; } }
@@ -149,9 +149,17 @@ public sealed class Farewell : MonoBehaviour
         photo.Initialize(directory);
         photo.OnSetTimeOfDay = h =>
         {
-            cfg.TimeOfDay = h;
+            cfg.SetTimeOfDay(h);
             if (cfg.VisualEnabled && local && cameraInGame)
                 visual.Apply(cameraInGame, GameBridge.GetAllPlayers(), cfg);
+        };
+        photo.OnToggleShaders = () =>
+        {
+            if (!s_graphicsEnabled) return;
+            cfg.VisualEnabled = !cfg.VisualEnabled;
+            if (!cfg.VisualEnabled) visual.Restore();
+            photo.ShadersOn = cfg.VisualEnabled;
+            next = 0;
         };
         photo.OnToggleSkinCompare = () =>
         {
@@ -255,6 +263,8 @@ public sealed class Farewell : MonoBehaviour
                 m_harmony = new Harmony("farewell.core.runtime");
             InputGatePatches.Apply(m_harmony);
             NativeGraphicsMenu.Apply(m_harmony);
+            UpgradeGuard.Apply(m_harmony);
+            HordaSolo.Apply(m_harmony);
             LithiumPatches.Enabled = s_graphicsEnabled && cfg.EnableLithiumPatches;
             LithiumPatches.Apply(m_harmony);
         }
@@ -289,6 +299,7 @@ public sealed class Farewell : MonoBehaviour
         ping.MenuOrPhotoOpen = menu.Open || photo.IsPhotoModeActive || nativeUiOpen;
         photo.ToggleKey = cfg.PhotoModeKey;
         photo.ReplayBufferEnabled = cfg.PhotoReplayBufferEnabled;
+        photo.ShadersOn = s_graphicsEnabled && cfg.VisualEnabled;
         photo.DodgeTrailEnabled = cfg.DodgeTrailEnabled;
         photo.DodgeTrailIntensity = cfg.DodgeTrailIntensity;
         photo.DodgeTrailDuration = cfg.DodgeTrailDuration;
@@ -314,6 +325,7 @@ public sealed class Farewell : MonoBehaviour
             dualSense.UpdateGameplay(local, cfg);
         }
         if (s_graphicsEnabled && cfg.VisualEnabled) visual.TickSun(cfg);
+        HordaSolo.Tick(s_soloEnabled);
 
         ApplicationManager app = ApplicationManager.Instance;
         GameState curState = app != null ? app.State : null;
@@ -771,7 +783,7 @@ public sealed class Farewell : MonoBehaviour
             else if (local && cameraInGame)
             {
                 if (s_soloEnabled) extras.DrawOverlay(cfg, cameraInGame);
-                if (Time.timeScale > 0 || (s_soloEnabled && extras.IsSoloPauseActive))
+                if (Time.timeScale > 0 || (s_soloEnabled && extras.IsSoloPauseActive && !photo.IsPhotoModeActive))
                 {
                     if (s_coopEnabled) duo.Draw(cameraInGame);
                     if (s_skinsEnabled)

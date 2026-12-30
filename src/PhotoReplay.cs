@@ -28,7 +28,9 @@ internal sealed class PhotoReplayManager
 
     // Configuracoes sincronizaveis com LuzConfig / Menu.cs
     public KeyCode ToggleKey = KeyCode.F12;
-    public bool ReplayBufferEnabled = false;
+    public bool ReplayBufferEnabled = true;
+    public bool ShadersOn = true;             // espelho de cfg.VisualEnabled, so para a barra
+    public VoidCallback OnToggleShaders = null;
     public bool DodgeTrailEnabled = true;
     public float DodgeTrailIntensity = 0.65f; // 0.1..1.0
     public float DodgeTrailDuration = 0.34f;  // 0.15..0.80s
@@ -173,6 +175,11 @@ internal sealed class PhotoReplayManager
     int allocatedWeaponSlots;
     bool vfxBuffersAllocated;
     float lastRecordTime = -999f;
+    float recordClock;      // so anda enquanto grava: pausa e menu nao entram no replay
+    bool uiOpen;
+    bool replayPlaying;
+    float replayClock;
+    bool pendingMaterialRefresh;
 
     // Estado do Modo Foto / Provador 360 (partida solo)
     bool photoActive;
@@ -182,6 +189,16 @@ internal sealed class PhotoReplayManager
     bool pendingSkinCompareRefresh;
     bool hideHud = true;
     bool confirmOverwriteCover;
+
+    // Navegacao da barra pelo controle
+    const int OptStart = 0, OptPlay = 1, OptShader = 2,
+              OptRotate = 3, OptDay = 4, OptNight = 5, OptSkin = 6, OptFilter = 7,
+              OptHud = 8, OptVfx = 9, OptSave = 10, OptCover = 11, OptFolder = 12, OptExit = 13, OptCount = 14;
+    int padFocus = OptSave;
+    bool padArmed;       // so aceita botoes depois que todos foram soltos ao entrar
+    bool padExitHeld;    // sai ao soltar o Circulo, para o jogo nao ler como contra-ataque
+    bool padInUse;
+    float padRepeatAt;
     int selectedChronoIndex; // 0 = mais antigo, ringCount - 1 = instante congelado atual
     float scrubNormalized = 1f;
     VisualCloneActor photoPuppet;
@@ -236,13 +253,12 @@ internal sealed class PhotoReplayManager
     public PhotoReplayManager()
     {
         ActiveAuraColor = new Color(0.65f, 0.82f, 1.00f, 1f);
-        LastStatus = "Pronto (replay 5s opt-in desligado; F12 captura normalmente).";
+        LastStatus = "Pronto.";
     }
 
+    // Os vetores do replay sao fixos: zerar os contadores nao devolvia memoria, so apagava a gravacao.
     public void TrimForMemoryPressure()
     {
-        ringHead = 0;
-        ringCount = 0;
         nearbyParticleSystems.Clear();
     }
 
@@ -268,6 +284,8 @@ internal sealed class PhotoReplayManager
     // Chamado no Update() do Luz.cs
     public void HandleInput(PlayerCharacter local, Camera gameCam, SkinManager skins, bool modMenuOpen)
     {
+        uiOpen = modMenuOpen;
+        bool padToggle = PadToggleWasPressed();
         if (photoActive)
         {
             bool externalSkinChanged = skins != null && skins.AppliedRevision != trackedSkinRevision && !pendingSkinCompareRefresh;
@@ -277,22 +295,32 @@ internal sealed class PhotoReplayManager
                 return;
             }
 
-            if ((ToggleKey != KeyCode.None && Input.GetKeyDown(ToggleKey)) || Input.GetKeyDown(KeyCode.Escape))
+            if (padToggle || (ToggleKey != KeyCode.None && Input.GetKeyDown(ToggleKey)) || Input.GetKeyDown(KeyCode.Escape))
             {
                 ExitPhotoMode(restoreNotice: fittingRoomMode ? "Provador 360° fechado." : "Modo Foto fechado.");
                 return;
             }
 
+            if (UpdatePadActions(skins)) return;
             UpdatePhotoModeControls(skins);
             return;
         }
 
         if (modMenuOpen) return;
 
-        if (ToggleKey != KeyCode.None && Input.GetKeyDown(ToggleKey))
+        if (padToggle || (ToggleKey != KeyCode.None && Input.GetKeyDown(ToggleKey)))
         {
             TogglePhotoMode(local, gameCam, skins);
         }
+    }
+
+    // Create/Share: o jogo nao usa esse botao para nada.
+    static bool PadToggleWasPressed()
+    {
+        InputDevice pad = InputManager.ActiveDevice;
+        if (pad == null) return false;
+        InputControl share = pad.GetControl(InputControlType.Share);
+        return share != null && share.WasPressed;
     }
 
     public bool TogglePhotoMode(PlayerCharacter local, Camera gameCam, SkinManager skins)
@@ -382,6 +410,7 @@ internal sealed class PhotoReplayManager
         if (photoActive)
         {
             ActiveAuraColor = GetCharacterAuraColor(local);
+            if (pendingMaterialRefresh) RefreshPuppetMaterials();
             ApplyOrbitCamera();
             if (pendingCaptureKind != 0)
                 ExecuteImmediateRenderCapture(gameCam, skins);
@@ -394,11 +423,15 @@ internal sealed class PhotoReplayManager
             ExecuteImmediateRenderCapture(gameCam, skins);
         }
 
-        // Mantem as fitas de esquiva independentes; buffer de 5s e varredura global de particulas ficam opt-in.
         if (ReplayBufferEnabled && GameBridge.IsSoloMatchFast())
         {
-            UpdateLiveTrailHistories();
-            RecordCurrentFrame(local);
+            // Pausado ou com painel aberto, guarda a acao anterior em vez de gravar o personagem parado.
+            if (!uiOpen && Time.deltaTime > 0f)
+            {
+                recordClock += Time.deltaTime;
+                UpdateLiveTrailHistories();
+                RecordCurrentFrame(local);
+            }
         }
         else if (ringCount > 0 || nearbyParticleSystems.Count > 0)
         {
@@ -736,10 +769,12 @@ internal sealed class PhotoReplayManager
     {
         float now = Time.realtimeSinceStartup;
         if (now < nextNearbyVfxScanTime) return;
-        nextNearbyVfxScanTime = now + 0.45f;
 
         nearbyParticleSystems.Clear();
         ParticleSystem[] allPs = UnityEngine.Object.FindObjectsOfType<ParticleSystem>();
+        // Mapa pesado: espaca a varredura para ela custar no maximo ~0,3% do tempo.
+        float cost = Time.realtimeSinceStartup - now;
+        nextNearbyVfxScanTime = now + Mathf.Clamp(cost * 300f, 0.45f, 4f);
         for (int i = 0; i < allPs.Length; i++)
         {
             ParticleSystem ps = allPs[i];
@@ -761,7 +796,7 @@ internal sealed class PhotoReplayManager
         if (sourceBones == null || (skinnedParts.Count == 0 && staticWeapons.Count == 0))
             return;
 
-        float now = Time.realtimeSinceStartup;
+        float now = recordClock;
         if (ringCount > 0 && now - lastRecordTime < (1f / 65f))
             return;
         lastRecordTime = now;
@@ -1374,6 +1409,11 @@ internal sealed class PhotoReplayManager
         confirmOverwriteCover = false;
         pendingCaptureKind = 0;
         photoActive = true;
+        padArmed = false;
+        padExitHeld = false;
+        padFocus = ringCount > 1 && !startFittingRoom ? OptPlay : OptSave;
+        replayPlaying = false;
+        pendingMaterialRefresh = false;
         ApplyOrbitCamera();
 
         LastStatus = startFittingRoom
@@ -1571,54 +1611,21 @@ internal sealed class PhotoReplayManager
         float dt = Mathf.Min(0.05f, Time.unscaledDeltaTime > 0f ? Time.unscaledDeltaTime : 0.016f);
 
         InputDevice pad = InputManager.ActiveDevice;
-        bool padToggleHud = pad != null && pad.Action4.WasPressed;
-        if (Input.GetKeyDown(KeyCode.H) || padToggleHud)
-        {
-            hideHud = !hideHud;
-            SetGameCanvasesHidden(hideHud);
-        }
+        if (Input.GetKeyDown(KeyCode.H)) ActivateOption(OptHud, skins);
+        if (Input.GetKeyDown(KeyCode.V)) ActivateOption(OptVfx, skins);
+        if (Input.GetKeyDown(KeyCode.F)) ActivateOption(OptFilter, skins);
+        if (Input.GetKeyDown(KeyCode.G)) ActivateOption(OptRotate, skins);
+        if (Input.GetKeyDown(KeyCode.F4)) ActivateOption(OptShader, skins);
+        if (Input.GetKeyDown(KeyCode.Space)) ActivateOption(OptPlay, skins);
 
-        if (Input.GetKeyDown(KeyCode.V))
-        {
-            ReplayEffectsInPhoto = !ReplayEffectsInPhoto;
-            SetTimelineIndex(selectedChronoIndex);
-        }
+        int frameStep = PadBumperStep(pad != null ? pad.RightBumper : null) - PadBumperStep(pad != null ? pad.LeftBumper : null);
+        if (Input.GetKeyDown(KeyCode.LeftArrow) || Input.GetKeyDown(KeyCode.LeftBracket)) frameStep = -1;
+        else if (Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.RightBracket)) frameStep = +1;
 
-        if (Input.GetKeyDown(KeyCode.F))
-        {
-            CyclePhotoFilter();
-        }
+        if (frameStep != 0) StepTimeline(frameStep);
+        else if (replayPlaying) TickReplay(dt);
 
-        if (Input.GetKeyDown(KeyCode.G))
-        {
-            autoRotate360 = !autoRotate360;
-            autoRotatePausedByDrag = false;
-        }
-
-        int frameStep = 0;
-        if (Input.GetKeyDown(KeyCode.LeftArrow) || Input.GetKeyDown(KeyCode.LeftBracket) ||
-            (pad != null && (pad.DPadLeft.WasPressed || pad.LeftBumper.WasPressed)))
-            frameStep = -1;
-        else if (Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.RightBracket) ||
-                 (pad != null && (pad.DPadRight.WasPressed || pad.RightBumper.WasPressed)))
-            frameStep = +1;
-
-        if (frameStep != 0 && ringCount > 0)
-        {
-            SetTimelineIndex(Mathf.Clamp(selectedChronoIndex + frameStep, 0, ringCount - 1));
-        }
-
-        if (pad != null && ringCount > 1)
-        {
-            float trigDelta = (pad.RightTrigger.Value - pad.LeftTrigger.Value);
-            if (Mathf.Abs(trigDelta) > 0.08f)
-            {
-                scrubNormalized = Mathf.Clamp01(scrubNormalized + trigDelta * dt * 0.45f);
-                SetTimelineIndex(Mathf.RoundToInt(scrubNormalized * (ringCount - 1)), updateNorm: false);
-            }
-        }
-
-        float barHeight = 154f;
+        float barHeight = 184f;
         Vector3 mp = Input.mousePosition;
         float guiY = Screen.height - mp.y;
         bool overBottomBar = guiY >= Screen.height - barHeight;
@@ -1690,6 +1697,8 @@ internal sealed class PhotoReplayManager
             if (Mathf.Abs(pad.LeftStickY.Value) > 0.12f) zoomIn -= pad.LeftStickY.Value * 1.2f;
             if (Mathf.Abs(pad.LeftStickX.Value) > 0.12f && activeCamera != null)
                 orbitFocusOffset += activeCamera.transform.right * (pad.LeftStickX.Value * dt * 1.2f);
+            float trigDelta = pad.RightTrigger.Value - pad.LeftTrigger.Value;
+            if (Mathf.Abs(trigDelta) > 0.08f) moveY += trigDelta;
             if (pad.DPadUp.IsPressed) orbitFov = Mathf.Clamp(orbitFov - 25f * dt, 18f, 90f);
             if (pad.DPadDown.IsPressed) orbitFov = Mathf.Clamp(orbitFov + 25f * dt, 18f, 90f);
         }
@@ -1699,13 +1708,225 @@ internal sealed class PhotoReplayManager
         orbitDist = Mathf.Clamp(orbitDist + zoomIn * 3.0f * dt, 0.65f, 12f);
         orbitFocusOffset.y = Mathf.Clamp(orbitFocusOffset.y + moveY * 1.2f * dt, -0.5f, 2.5f);
 
-        if (Input.GetKeyDown(KeyCode.R))
+        if (Input.GetKeyDown(KeyCode.R)) ResetOrbit();
+    }
+
+    void ResetOrbit()
+    {
+        orbitFocusOffset = new Vector3(0f, 1.02f, 0f);
+        orbitDist = 3.0f;
+        orbitFov = 50f;
+        orbitPitch = 14f;
+    }
+
+    // L1/R1: um quadro por toque; segurando, atravessa os 5 s em cerca de 2 s.
+    int PadBumperStep(InputControl bumper)
+    {
+        if (bumper == null) return 0;
+        float now = Time.realtimeSinceStartup;
+        if (bumper.WasPressed) { padRepeatAt = now + 0.30f; return 1; }
+        if (!bumper.IsPressed || now < padRepeatAt) return 0;
+        padRepeatAt = now + 0.03f;
+        return 4;
+    }
+
+    void StepTimeline(int frames)
+    {
+        replayPlaying = false;
+        if (HasReplay()) SetTimelineIndex(selectedChronoIndex + frames);
+    }
+
+    bool HasReplay()
+    {
+        if (ringCount > 1) return true;
+        ShowToast(ReplayBufferEnabled
+            ? "Sem replay ainda: jogue alguns segundos e abra a foto de novo."
+            : "Replay desligado: ative \"Gravar replay 5s\" no painel, aba Skins.");
+        return false;
+    }
+
+    void ToggleReplay()
+    {
+        if (replayPlaying) { replayPlaying = false; return; }
+        if (!HasReplay()) return;
+        if (selectedChronoIndex >= ringCount - 1) SetTimelineIndex(0);
+        replayClock = ring[GetRingSlotFromChrono(selectedChronoIndex)].Timestamp;
+        replayPlaying = true;
+    }
+
+    void TickReplay(float dt)
+    {
+        replayClock += dt;
+        int idx = selectedChronoIndex;
+        while (idx < ringCount - 1 && ring[GetRingSlotFromChrono(idx + 1)].Timestamp <= replayClock) idx++;
+        if (idx != selectedChronoIndex) SetTimelineIndex(idx);
+        if (idx >= ringCount - 1) replayPlaying = false;
+    }
+
+    // Ligar/desligar os shaders troca e destroi materiais do personagem: a copia da foto pega os atuais.
+    void RefreshPuppetMaterials()
+    {
+        pendingMaterialRefresh = false;
+        if (photoPuppet == null) return;
+        for (int i = 0; i < skinnedParts.Count && i < photoPuppet.CloneSmrs.Length; i++)
         {
-            orbitFocusOffset = new Vector3(0f, 1.02f, 0f);
-            orbitDist = 3.0f;
-            orbitFov = 50f;
-            orbitPitch = 14f;
+            SkinnedMeshRenderer src = skinnedParts[i].SourceSmr;
+            if (src && photoPuppet.CloneSmrs[i] && SupportedMaterials(src.sharedMaterials))
+                photoPuppet.CloneSmrs[i].sharedMaterials = src.sharedMaterials;
         }
+        if (photoPuppet.CloneWeaponRenderers == null) return;
+        for (int i = 0; i < staticWeapons.Count && i < photoPuppet.CloneWeaponRenderers.Length; i++)
+        {
+            Renderer src = staticWeapons[i].SourceRenderer;
+            if (src && photoPuppet.CloneWeaponRenderers[i] && SupportedMaterials(src.sharedMaterials))
+                photoPuppet.CloneWeaponRenderers[i].sharedMaterials = src.sharedMaterials;
+        }
+    }
+
+    // Devolve true quando o Modo Foto foi fechado pelo controle.
+    bool UpdatePadActions(SkinManager skins)
+    {
+        InputDevice pad = InputManager.ActiveDevice;
+        if (pad == null) return false;
+        if (!padArmed)
+        {
+            padArmed = !(pad.Action1.IsPressed || pad.Action2.IsPressed || pad.Action3.IsPressed || pad.Action4.IsPressed);
+            return false;
+        }
+
+        if (pad.AnyButton.IsPressed || pad.LeftStick.Vector.sqrMagnitude > 0.05f || pad.RightStick.Vector.sqrMagnitude > 0.05f)
+            padInUse = true;
+        else if (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1))
+            padInUse = false;
+
+        if (pad.Action2.WasPressed)
+        {
+            if (confirmOverwriteCover) confirmOverwriteCover = false;
+            else padExitHeld = true;
+        }
+        if (padExitHeld)
+        {
+            if (pad.Action2.IsPressed) return false;
+            ActivateOption(OptExit, skins);
+            return true;
+        }
+
+        if (pad.DPadLeft.WasPressed) MovePadFocus(-1, skins);
+        if (pad.DPadRight.WasPressed) MovePadFocus(+1, skins);
+        if (pad.Action3.WasPressed) ActivateOption(OptFilter, skins);
+        if (pad.Action4.WasPressed) ActivateOption(OptHud, skins);
+        if (pad.LeftStickButton.WasPressed) ActivateOption(OptRotate, skins);
+        if (pad.RightStickButton.WasPressed) ResetOrbit();
+        if (pad.Action1.WasPressed)
+        {
+            if (padFocus == OptExit) padExitHeld = true;
+            else ActivateOption(padFocus, skins);
+        }
+        return !photoActive;
+    }
+
+    void MovePadFocus(int dir, SkinManager skins)
+    {
+        confirmOverwriteCover = false;
+        padFocus = (padFocus + dir + OptCount) % OptCount;
+        if (padFocus == OptCover && GetActiveSkinId(skins) == null)
+            padFocus = (padFocus + dir + OptCount) % OptCount;
+    }
+
+    static string GetActiveSkinId(SkinManager skins)
+    {
+        return skins != null && skins.IsApplied && !string.IsNullOrEmpty(skins.AppliedSkin) ? skins.AppliedSkin : null;
+    }
+
+    // Unica porta das acoes da barra: teclado, mouse e controle passam por aqui.
+    void ActivateOption(int option, SkinManager skins)
+    {
+        switch (option)
+        {
+            case OptStart:
+                replayPlaying = false;
+                if (HasReplay()) SetTimelineIndex(0);
+                break;
+            case OptPlay:
+                ToggleReplay();
+                break;
+            case OptShader:
+                if (OnToggleShaders == null) break;
+                OnToggleShaders();
+                pendingMaterialRefresh = true;
+                ShowToast(ShadersOn ? "Shaders: ligados" : "Shaders: desligados");
+                break;
+            case OptRotate:
+                autoRotate360 = !autoRotate360;
+                autoRotatePausedByDrag = false;
+                break;
+            case OptDay:
+                if (OnSetTimeOfDay != null) OnSetTimeOfDay(12f);
+                ShowToast("Iluminação: Dia (12:00)");
+                break;
+            case OptNight:
+                if (OnSetTimeOfDay != null) OnSetTimeOfDay(23f);
+                ShowToast("Iluminação: Noite (23:00)");
+                break;
+            case OptSkin:
+                TriggerLiveSkinCompare(skins);
+                break;
+            case OptFilter:
+                CyclePhotoFilter();
+                break;
+            case OptHud:
+                hideHud = !hideHud;
+                SetGameCanvasesHidden(hideHud);
+                break;
+            case OptVfx:
+                ReplayEffectsInPhoto = !ReplayEffectsInPhoto;
+                SetTimelineIndex(selectedChronoIndex);
+                break;
+            case OptSave:
+                pendingCaptureKind = 1;
+                confirmOverwriteCover = false;
+                break;
+            case OptCover:
+                string skinId = GetActiveSkinId(skins);
+                if (skinId == null) break;
+                if (!confirmOverwriteCover && skins.HasCustomPreviewFile(skinId))
+                {
+                    confirmOverwriteCover = true;
+                    break;
+                }
+                pendingCaptureKind = 2;
+                pendingCaptureSkinId = skinId;
+                confirmOverwriteCover = false;
+                break;
+            case OptFolder:
+                try
+                {
+                    if (!string.IsNullOrEmpty(PhotosDir))
+                        System.Diagnostics.Process.Start("explorer.exe", PhotosDir);
+                }
+                catch { }
+                break;
+            case OptExit:
+                ExitPhotoMode(fittingRoomMode ? "Provador 360° fechado." : "Modo Foto fechado.");
+                break;
+        }
+    }
+
+    void BarOption(int option, string text, GUIStyle style, float width, float height, SkinManager skins)
+    {
+        bool clicked = GUILayout.Button(text, style, GUILayout.Width(width), GUILayout.Height(height));
+        if (padInUse && padFocus == option && Event.current.type == EventType.Repaint)
+        {
+            Rect r = GUILayoutUtility.GetLastRect();
+            Color old = GUI.color;
+            GUI.color = Color.white;
+            GUI.DrawTexture(new Rect(r.x, r.y, r.width, 2f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(r.x, r.yMax - 2f, r.width, 2f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(r.x, r.y, 2f, r.height), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(r.xMax - 2f, r.y, 2f, r.height), Texture2D.whiteTexture);
+            GUI.color = old;
+        }
+        if (clicked) ActivateOption(option, skins);
     }
 
     void SetTimelineIndex(int chronoIdx, bool updateNorm = true)
@@ -1944,7 +2165,7 @@ internal sealed class PhotoReplayManager
             badgeFrozenStyle);
 
         float bw = Mathf.Min(980f, Screen.width - 32f);
-        float bh = 148f;
+        float bh = 176f;
         Rect barRect = new Rect((Screen.width - bw) * 0.5f, Screen.height - bh - 14f, bw, bh);
 
         GUILayout.BeginArea(barRect, barBgStyle);
@@ -1955,18 +2176,22 @@ internal sealed class PhotoReplayManager
             selectedChronoIndex + 1, Mathf.Max(1, ringCount), GetSelectedOffsetSeconds());
         GUILayout.Label(timeLabel, titleStyle, GUILayout.Width(175f), GUILayout.Height(24f));
 
-        if (GUILayout.Button("◀ -1 Quadro", btnStyle, GUILayout.Width(96f), GUILayout.Height(24f)))
-            SetTimelineIndex(selectedChronoIndex - 1);
+        BarOption(OptStart, "Início", btnStyle, 62f, 24f, skins);
+        BarOption(OptPlay, replayPlaying ? "Pausar" : "Reproduzir", replayPlaying ? activeBtnStyle : btnStyle, 92f, 24f, skins);
+        if (GUILayout.Button("◀ -1", btnStyle, GUILayout.Width(48f), GUILayout.Height(24f)))
+            StepTimeline(-1);
 
         float nextNorm = GUILayout.HorizontalSlider(scrubNormalized, 0f, 1f, GUILayout.ExpandWidth(true), GUILayout.Height(22f));
         if (Mathf.Abs(nextNorm - scrubNormalized) > 0.0005f && ringCount > 1)
         {
+            replayPlaying = false;
             scrubNormalized = nextNorm;
             SetTimelineIndex(Mathf.RoundToInt(scrubNormalized * (ringCount - 1)), updateNorm: false);
         }
 
-        if (GUILayout.Button("+1 Quadro ▶", btnStyle, GUILayout.Width(96f), GUILayout.Height(24f)))
-            SetTimelineIndex(selectedChronoIndex + 1);
+        if (GUILayout.Button("+1 ▶", btnStyle, GUILayout.Width(48f), GUILayout.Height(24f)))
+            StepTimeline(+1);
+        BarOption(OptShader, ShadersOn ? "Shaders: ON (F4)" : "Shaders: OFF (F4)", ShadersOn ? activeBtnStyle : btnStyle, 126f, 24f, skins);
         GUILayout.EndHorizontal();
 
         GUILayout.Space(5f);
@@ -1986,115 +2211,49 @@ internal sealed class PhotoReplayManager
         GUILayout.Space(8f);
 
         string rotLabel = autoRotate360 ? "Girar 360°: ON" : (autoRotatePausedByDrag ? "Girar 360°: PAUSA" : "Girar 360°: OFF");
-        if (GUILayout.Button(rotLabel, autoRotate360 ? activeBtnStyle : btnStyle, GUILayout.Width(122f), GUILayout.Height(24f)))
-        {
-            autoRotate360 = !autoRotate360;
-            autoRotatePausedByDrag = false;
-        }
-
-        if (GUILayout.Button("Dia (12h)", btnStyle, GUILayout.Width(76f), GUILayout.Height(24f)))
-        {
-            if (OnSetTimeOfDay != null) OnSetTimeOfDay(12f);
-            ShowToast("Iluminação: Dia (12:00)");
-        }
-        if (GUILayout.Button("Noite (23h)", btnStyle, GUILayout.Width(84f), GUILayout.Height(24f)))
-        {
-            if (OnSetTimeOfDay != null) OnSetTimeOfDay(23f);
-            ShowToast("Iluminação: Noite (23:00)");
-        }
-
-        bool skinCurrentlyOn = skins != null && skins.IsApplied;
-        if (GUILayout.Button(skinCurrentlyOn ? "Ver: Original" : "Ver: Skin", btnStyle, GUILayout.Width(96f), GUILayout.Height(24f)))
-        {
-            TriggerLiveSkinCompare(skins);
-        }
-
+        BarOption(OptRotate, rotLabel, autoRotate360 ? activeBtnStyle : btnStyle, 122f, 24f, skins);
+        BarOption(OptDay, "Dia (12h)", btnStyle, 76f, 24f, skins);
+        BarOption(OptNight, "Noite (23h)", btnStyle, 84f, 24f, skins);
+        BarOption(OptSkin, skins != null && skins.IsApplied ? "Ver: Original" : "Ver: Skin", btnStyle, 96f, 24f, skins);
         GUILayout.FlexibleSpace();
-        if (GUILayout.Button("Filtro: " + PhotoFilterNames[ActivePhotoFilter] + " (F)",
-            ActivePhotoFilter > 0 ? activeBtnStyle : btnStyle, GUILayout.Width(154f), GUILayout.Height(24f)))
-        {
-            CyclePhotoFilter();
-        }
+        BarOption(OptFilter, "Filtro: " + PhotoFilterNames[ActivePhotoFilter] + " (F)",
+            ActivePhotoFilter > 0 ? activeBtnStyle : btnStyle, 154f, 24f, skins);
         GUILayout.EndHorizontal();
 
         GUILayout.Space(5f);
 
-        // Linha 3: Botoes de acao (HUD, Efeitos VFX, Salvar Foto, Usar como Capa da Skin, Fechar)
+        // Linha 3: HUD, efeitos, salvar, capa da skin, pasta e sair
         GUILayout.BeginHorizontal();
-        if (GUILayout.Button(hideHud ? "HUD: Oculto (H)" : "HUD: Visível (H)", btnStyle, GUILayout.Width(128f), GUILayout.Height(26f)))
-        {
-            hideHud = !hideHud;
-            SetGameCanvasesHidden(hideHud);
-        }
+        BarOption(OptHud, hideHud ? "HUD: Oculto (H)" : "HUD: Visível (H)", btnStyle, 128f, 26f, skins);
+        BarOption(OptVfx, ReplayEffectsInPhoto ? "Efeitos VFX: ON (V)" : "Efeitos VFX: OFF (V)",
+            ReplayEffectsInPhoto ? activeBtnStyle : btnStyle, 142f, 26f, skins);
+        BarOption(OptSave, "Salvar Foto (PNG)", btnStyle, 136f, 26f, skins);
 
-        if (GUILayout.Button(ReplayEffectsInPhoto ? "Efeitos VFX: ON (V)" : "Efeitos VFX: OFF (V)",
-            ReplayEffectsInPhoto ? activeBtnStyle : btnStyle, GUILayout.Width(142f), GUILayout.Height(26f)))
-        {
-            ReplayEffectsInPhoto = !ReplayEffectsInPhoto;
-            SetTimelineIndex(selectedChronoIndex);
-        }
-
-        if (GUILayout.Button("Salvar Foto (PNG)", btnStyle, GUILayout.Width(136f), GUILayout.Height(26f)))
-        {
-            pendingCaptureKind = 1;
-            confirmOverwriteCover = false;
-        }
-
-        string activeSkinId = (skins != null && skins.IsApplied && !string.IsNullOrEmpty(skins.AppliedSkin)) ? skins.AppliedSkin : null;
-        if (!string.IsNullOrEmpty(activeSkinId))
-        {
-            if (!confirmOverwriteCover)
-            {
-                if (GUILayout.Button("Usar como capa da skin", btnStyle, GUILayout.Width(168f), GUILayout.Height(26f)))
-                {
-                    if (skins.HasCustomPreviewFile(activeSkinId))
-                    {
-                        confirmOverwriteCover = true;
-                    }
-                    else
-                    {
-                        pendingCaptureKind = 2;
-                        pendingCaptureSkinId = activeSkinId;
-                    }
-                }
-            }
-            else
-            {
-                if (GUILayout.Button("Sobrescrever preview.png?", warnBtnStyle, GUILayout.Width(178f), GUILayout.Height(26f)))
-                {
-                    pendingCaptureKind = 2;
-                    pendingCaptureSkinId = activeSkinId;
-                    confirmOverwriteCover = false;
-                }
-                if (GUILayout.Button("Cancelar", btnStyle, GUILayout.Width(74f), GUILayout.Height(26f)))
-                {
-                    confirmOverwriteCover = false;
-                }
-            }
-        }
-        else
+        if (GetActiveSkinId(skins) == null)
         {
             GUI.enabled = false;
             GUILayout.Button("Capa (ative uma skin)", btnStyle, GUILayout.Width(152f), GUILayout.Height(26f));
             GUI.enabled = true;
         }
-
-        if (GUILayout.Button("Abrir Fotos", btnStyle, GUILayout.Width(92f), GUILayout.Height(26f)))
+        else if (!confirmOverwriteCover)
         {
-            try
-            {
-                if (!string.IsNullOrEmpty(PhotosDir))
-                    System.Diagnostics.Process.Start("explorer.exe", PhotosDir);
-            }
-            catch { }
+            BarOption(OptCover, "Usar como capa da skin", btnStyle, 168f, 26f, skins);
+        }
+        else
+        {
+            BarOption(OptCover, "Sobrescrever preview.png?", warnBtnStyle, 178f, 26f, skins);
+            if (GUILayout.Button("Cancelar", btnStyle, GUILayout.Width(74f), GUILayout.Height(26f)))
+                confirmOverwriteCover = false;
         }
 
+        BarOption(OptFolder, "Abrir Fotos", btnStyle, 92f, 26f, skins);
         GUILayout.FlexibleSpace();
-        if (GUILayout.Button("Sair [" + ToggleKey + "/Esc]", btnStyle, GUILayout.Width(116f), GUILayout.Height(26f)))
-        {
-            ExitPhotoMode("Modo Foto fechado.");
-        }
+        BarOption(OptExit, "Sair [" + ToggleKey + "/Esc]", btnStyle, 116f, 26f, skins);
         GUILayout.EndHorizontal();
+
+        GUILayout.Space(4f);
+        GUILayout.Label("Controle:  Direcional ◀ ▶ escolhe  |  X confirma  |  Círculo ou Create sai  |  Quadrado filtro  |  Triângulo HUD  |  L3 girar  |  R3 centralizar\n" +
+            "Analógico dir. gira a câmera  |  esq. zoom e lado  |  L2/R2 altura  |  Direcional ▲ ▼ FOV  |  L1/R1 volta e avança o replay (segure)", labelStyle, GUILayout.Height(32f));
 
         GUILayout.EndArea();
     }

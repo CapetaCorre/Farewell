@@ -37,7 +37,6 @@ internal sealed class FarewellExtras : IDisposable
     const int MaxDamagePopups = 32;
 
     static readonly FieldInfo s_fiInGameCtrl = typeof(GameState_Main).GetField("m_inGameMenuController", BindingFlags.Instance | BindingFlags.NonPublic);
-    static readonly FieldInfo s_fiInGamePanel = typeof(InGameMenuPanelController).GetField("m_inGameMenuPanel", BindingFlags.Instance | BindingFlags.NonPublic);
     static readonly FieldInfo s_fiPlayerCtrl = typeof(GameState_Main).GetField("m_playerController", BindingFlags.Instance | BindingFlags.NonPublic);
     static readonly FieldInfo s_fiMicroCtrl = typeof(GameState_Main).GetField("m_microprogressionController", BindingFlags.Instance | BindingFlags.NonPublic);
     static readonly FieldInfo s_fiPcChar = typeof(PlayerController).GetField("m_playerCharacter", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -49,8 +48,6 @@ internal sealed class FarewellExtras : IDisposable
     static readonly FieldInfo s_fiBaseGravSpeed = typeof(BaseCharacter).GetField("m_gravitySpeed", BindingFlags.Instance | BindingFlags.NonPublic);
 
     static readonly FieldInfo s_fiModeChallenge = typeof(GameMode).GetField("m_currentGameChallenge", BindingFlags.Instance | BindingFlags.NonPublic);
-    static readonly FieldInfo s_fiHordeWave = typeof(GameChallengeEndlessHorde).GetField("m_currentWave", BindingFlags.Instance | BindingFlags.NonPublic);
-    static readonly FieldInfo s_fiHordeSkip = typeof(GameChallengeEndlessHorde).GetField("m_skipWave", BindingFlags.Instance | BindingFlags.NonPublic);
     static readonly FieldInfo s_fiHordeAction = typeof(GameChallengeEndlessHorde).GetField("m_action", BindingFlags.Instance | BindingFlags.NonPublic);
     static readonly FieldInfo s_fiWavesCur = typeof(GameChallengeWaves).GetField("m_currentWave", BindingFlags.Instance | BindingFlags.NonPublic);
 
@@ -197,11 +194,11 @@ internal sealed class FarewellExtras : IDisposable
     {
         ApplicationManager app = ApplicationManager.Instance;
         GameState_Main gs = app != null ? app.State as GameState_Main : null;
-        if (gs == null || s_fiInGameCtrl == null || s_fiInGamePanel == null) return false;
-        object ctrl = s_fiInGameCtrl.GetValue(gs);
-        if (ctrl == null) return false;
-        GenericSelectionPanel panel = s_fiInGamePanel.GetValue(ctrl) as GenericSelectionPanel;
-        return panel != null && panel.gameObject.activeInHierarchy;
+        if (gs == null || s_fiInGameCtrl == null) return false;
+        // O painel do ESC e criado ao entrar na partida e escondido so pelo CanvasGroup: o GameObject fica
+        // sempre ativo. AllowPlayerControl e falso apenas com o menu visivel ou com um submenu dele aberto.
+        PanelController ctrl = s_fiInGameCtrl.GetValue(gs) as PanelController;
+        return ctrl != null && !ctrl.AllowPlayerControl;
     }
 
     public void Tick(LuzConfig cfg, PlayerCharacter local, Camera cam, bool photoModeActive, bool farewellMenuOpen)
@@ -247,8 +244,8 @@ internal sealed class FarewellExtras : IDisposable
     {
         if (photoModeActive)
         {
-            // O Modo Foto gerencia seu proprio Time.timeScale = 0
-            m_pausedByEsc = false;
+            // O Modo Foto gerencia seu proprio Time.timeScale = 0. Se ele abriu com a pausa solo ativa,
+            // m_pausedByEsc continua marcado para o tempo ser devolvido na saida (o foto salvou 0).
             return;
         }
 
@@ -638,10 +635,23 @@ internal sealed class FarewellExtras : IDisposable
                 return false;
             }
 
-            localPd.CharacterDefinitionID = targetDef.ID;
+            // Passa pela selecao do proprio jogo: ela carrega XP, pontos e melhorias da
+            // personagem nova. Trocar so o ID deixava as melhorias da anterior, e o ataque
+            // em dupla rodava com os dados errados e travava a jogadora invencivel.
+            string oldId = localPd.CharacterDefinitionID;
+            int costume = localPd.CostumeIndex;
+            app.SelectCharacterDefinition(targetDef.ID);
+            if (localPd.CharacterDefinitionID != targetDef.ID)
+            {
+                statusMsg = "O jogo recusou a troca para " + label + ".";
+                return false;
+            }
+            localPd.CostumeIndex = costume;
             PlayerCharacter newPlayer = gm.NetworkInstantiateEntity<PlayerCharacter>(targetDef, pos, rot, localPd.CostumeIndex);
             if (newPlayer == null)
             {
+                app.SelectCharacterDefinition(oldId);
+                localPd.CostumeIndex = costume;
                 statusMsg = "Falha ao instanciar " + label + ".";
                 return false;
             }
@@ -770,17 +780,8 @@ internal sealed class FarewellExtras : IDisposable
         if (ch == null && s_fiModeChallenge != null)
             ch = s_fiModeChallenge.GetValue(gm.Mode) as GameChallenge;
 
-        GameChallengeEndlessHorde endless = ch as GameChallengeEndlessHorde;
-        if (endless != null && s_fiHordeWave != null && s_fiHordeSkip != null)
-        {
-            int waveZeroBased = Mathf.Max(0, targetWave - 1);
-            s_fiHordeWave.SetValue(endless, waveZeroBased);
-            if (gm.GameData != null) gm.GameData.CurrentWave = targetWave;
-            s_fiHordeSkip.SetValue(endless, true);
-            gm.KillAllEnemies();
-            msg = "Survival avançado para Wave " + targetWave + "!";
-            return true;
-        }
+        if (ch is GameChallengeEndlessHorde || ch is GameChallengeHordeWaveDefense)
+            return HordaSolo.JumpTo(ch, targetWave, out msg);
 
         GameChallengeWaves stdWaves = ch as GameChallengeWaves;
         if (stdWaves != null && s_fiWavesCur != null)

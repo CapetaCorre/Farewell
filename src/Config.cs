@@ -25,6 +25,25 @@ internal sealed class LuzConfig
     public float SunPitch = 48f;
     public bool DayNightCycle = true;
     public float TimeOfDay = 12.0f;
+    public bool HoldTimeOfDay = false; // ciclo desligado com horario parado; false = luz original do mapa
+
+    // O horario do Farewell comanda o sol (andando ou parado)?
+    public bool UsesTimeOfDay { get { return DayNightCycle || HoldTimeOfDay; } }
+
+    // Escolher um horario com o ciclo desligado deixa o horario parado nele.
+    public void SetTimeOfDay(float hour)
+    {
+        TimeOfDay = Mathf.Repeat(hour, 24f);
+        if (!DayNightCycle) HoldTimeOfDay = true;
+    }
+
+    // Desligar o ciclo para o relogio onde esta.
+    public void SetDayNightCycle(bool on)
+    {
+        if (on == DayNightCycle) return;
+        DayNightCycle = on;
+        HoldTimeOfDay = !on;
+    }
     public float DayDurationMinutes = 13.0f;
     public bool EnableGodRays = true;
     public float GodRays = 0.16f;
@@ -74,6 +93,7 @@ internal sealed class LuzConfig
     public bool EnableChromaticAb = false;
     public float ChromaticAb = 0.0f;
     public bool EnableSharpen = true;
+    public int RenderResolution = 0; // 0=nativa, 1=1440p, 2=1620p, 3=2160p
     public int TextureUpscaleMode = 0;
     public int TextureVramBudgetMB = 256;
     public bool DumpSceneTextures;
@@ -134,7 +154,7 @@ internal sealed class LuzConfig
     public bool AuraTransformEnabled = true;
     public float AuraTransformIntensity = 1.0f;
     public KeyCode PhotoModeKey = KeyCode.F12;
-    public bool PhotoReplayBufferEnabled = false;
+    public bool PhotoReplayBufferEnabled = true;
     public bool DodgeTrailEnabled = true;
     public float DodgeTrailIntensity = 0.65f;
     public float DodgeTrailDuration = 0.34f;
@@ -179,7 +199,7 @@ internal sealed class LuzConfig
         EnableAo = def.EnableAo; AoMode = def.AoMode; AoIntensity = def.AoIntensity; AoRadius = def.AoRadius; GiBounce = def.GiBounce; RayMarchSteps = def.RayMarchSteps;
         SunIntensity = def.SunIntensity; SunTempKelvin = def.SunTempKelvin;
         DynamicSun = def.DynamicSun; SunSpeed = def.SunSpeed; SunPitch = def.SunPitch;
-        DayNightCycle = def.DayNightCycle; TimeOfDay = def.TimeOfDay; DayDurationMinutes = def.DayDurationMinutes;
+        DayNightCycle = def.DayNightCycle; TimeOfDay = def.TimeOfDay; HoldTimeOfDay = def.HoldTimeOfDay; DayDurationMinutes = def.DayDurationMinutes;
         EnableGodRays = def.EnableGodRays; GodRays = def.GodRays; EnableAtmos = def.EnableAtmos; AtmosScatter = def.AtmosScatter;
         EnableContactShadows = def.EnableContactShadows; ContactShadows = def.ContactShadows; ShadowStrength = def.ShadowStrength; ShadowDistance = def.ShadowDistance;
         ShadowCascades = def.ShadowCascades; ShadowRes = def.ShadowRes;
@@ -188,6 +208,7 @@ internal sealed class LuzConfig
         TonemapMode = def.TonemapMode; Exposure = def.Exposure; Contrast = def.Contrast; Saturation = def.Saturation;
         EnableBloom = def.EnableBloom; BloomIntensity = def.BloomIntensity; BloomThreshold = def.BloomThreshold;
         EnableDof = def.EnableDof; DofIntensity = def.DofIntensity; DofFocusDist = def.DofFocusDist;
+        RenderResolution = def.RenderResolution;
         TextureUpscaleMode = def.TextureUpscaleMode;
         TextureVramBudgetMB = def.TextureVramBudgetMB;
         DumpSceneTextures = false;
@@ -248,6 +269,7 @@ internal sealed class LuzConfig
                 "SunPitch=" + SunPitch.ToString("F1", inv),
                 "DayNightCycle=" + DayNightCycle,
                 "TimeOfDay=" + TimeOfDay.ToString("F2", inv),
+                "HoldTimeOfDay=" + HoldTimeOfDay,
                 "DayDurationMinutes=" + DayDurationMinutes.ToString("F2", inv),
                 "EnableGodRays=" + EnableGodRays,
                 "GodRays=" + GodRays.ToString("F3", inv),
@@ -280,6 +302,7 @@ internal sealed class LuzConfig
                 "EnableChromaticAb=" + EnableChromaticAb,
                 "ChromaticAb=" + ChromaticAb.ToString("F3", inv),
                 "EnableSharpen=" + EnableSharpen,
+                "RenderResolution=" + RenderResolution.ToString(inv),
                 "TextureUpscaleMode=" + TextureUpscaleMode.ToString(inv),
                 "TextureVramBudgetMB=" + TextureVramBudgetMB.ToString(inv),
                 "NeuralRenderMode=" + NeuralRenderMode.ToString(inv),
@@ -335,7 +358,7 @@ internal sealed class LuzConfig
                 "AuraTransformEnabled=" + AuraTransformEnabled,
                 "AuraTransformIntensity=" + AuraTransformIntensity.ToString("F2", inv),
                 "PhotoModeKey=" + PhotoModeKey,
-                "PhotoReplayBufferEnabled=" + PhotoReplayBufferEnabled,
+                "PhotoReplay5s=" + PhotoReplayBufferEnabled,
                 "DodgeTrailEnabled=" + DodgeTrailEnabled,
                 "DodgeTrailIntensity=" + DodgeTrailIntensity.ToString("F2", inv),
                 "DodgeTrailDuration=" + DodgeTrailDuration.ToString("F2", inv),
@@ -401,6 +424,7 @@ internal sealed class LuzConfig
                     case "SunPitch": if (float.TryParse(v, NumberStyles.Float, inv, out f)) SunPitch = f; break;
                     case "DayNightCycle": if (bool.TryParse(v, out b)) DayNightCycle = b; break;
                     case "TimeOfDay": if (float.TryParse(v, NumberStyles.Float, inv, out f)) TimeOfDay = Mathf.Repeat(f, 24f); break;
+                    case "HoldTimeOfDay": if (bool.TryParse(v, out b)) HoldTimeOfDay = b; break;
                     case "DayDurationMinutes": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DayDurationMinutes = Mathf.Clamp(f, 0.5f, 60f); break;
                     case "EnableGodRays": if (bool.TryParse(v, out b)) EnableGodRays = b; break;
                     case "GodRays": if (float.TryParse(v, NumberStyles.Float, inv, out f)) GodRays = f; break;
@@ -433,6 +457,7 @@ internal sealed class LuzConfig
                     case "EnableChromaticAb": if (bool.TryParse(v, out b)) EnableChromaticAb = b; break;
                     case "ChromaticAb": if (float.TryParse(v, NumberStyles.Float, inv, out f)) ChromaticAb = f; break;
                     case "EnableSharpen": if (bool.TryParse(v, out b)) EnableSharpen = b; break;
+                    case "RenderResolution": if (int.TryParse(v,out i)) RenderResolution = Mathf.Clamp(i,0,3); break;
                     case "TextureUpscaleMode": if (int.TryParse(v,out i)) TextureUpscaleMode = Mathf.Clamp(i,0,3); break;
                     case "TextureVramBudgetMB": if (int.TryParse(v,out i)) TextureVramBudgetMB = Mathf.Clamp(i,32,512); break;
                     case "NeuralRenderMode": if (int.TryParse(v, out i)) NeuralRenderMode = Mathf.Clamp(i, 0, 3); break;
@@ -488,7 +513,8 @@ internal sealed class LuzConfig
                     case "AuraTransformEnabled": if (bool.TryParse(v, out b)) AuraTransformEnabled = b; break;
                     case "AuraTransformIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) AuraTransformIntensity = Mathf.Clamp(f, 0.0f, 2.0f); break;
                     case "PhotoModeKey": try { PhotoModeKey = (KeyCode)Enum.Parse(typeof(KeyCode), v, true); } catch { } break;
-                    case "PhotoReplayBufferEnabled": if (bool.TryParse(v, out b)) PhotoReplayBufferEnabled = b; break;
+                    // Nome novo de proposito: o antigo ficou gravado como False por padrao.
+                    case "PhotoReplay5s": if (bool.TryParse(v, out b)) PhotoReplayBufferEnabled = b; break;
                     case "DodgeTrailEnabled": if (bool.TryParse(v, out b)) DodgeTrailEnabled = b; break;
                     case "DodgeTrailIntensity": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DodgeTrailIntensity = Mathf.Clamp(f, 0.1f, 1.0f); break;
                     case "DodgeTrailDuration": if (float.TryParse(v, NumberStyles.Float, inv, out f)) DodgeTrailDuration = Mathf.Clamp(f, 0.15f, 0.80f); break;

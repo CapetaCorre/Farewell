@@ -47,6 +47,8 @@ VSOut VSMain(uint id : SV_VertexID)
     return o;
 }
 
+// Raios em pixels foram ajustados em 1080p: acima disso crescem junto com a imagem.
+float PxScale() { return max(ScreenSize.y / 1080.0, 1.0); }
 float3 ToLinear(float3 c) { return pow(max(c, 0.0), 2.2); }
 float3 ToSRGB(float3 c)   { return pow(saturate(c), 1.0 / 2.2); }
 float  Luma(float3 c)     { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
@@ -55,6 +57,15 @@ float DecodeFloatRG(float2 enc)
 {
     return dot(enc, float2(1.0, 1.0 / 255.0));
 }
+
+// A profundidade vem partida em dois canais. O filtro linear mistura os dois e inventa distancias
+// em volta de cada contorno (halo na personagem, reflexo picotado): ler sempre o pixel exato.
+float4 ReadDN(float2 uv)
+{
+    int2 size = int2(ScreenSize.xy);
+    return Tex1.Load(int3(clamp(int2(uv * ScreenSize.xy), int2(0, 0), size - 1), 0));
+}
+float ReadDepth(float2 uv) { return DecodeFloatRG(ReadDN(uv).zw); }
 
 float3 DecodeViewNormalStereo(float4 enc4)
 {
@@ -69,17 +80,19 @@ float3 DecodeViewNormalStereo(float4 enc4)
 
 void DecodeDepthNormal(float2 uv, out float linear01Depth, out float3 worldNormal)
 {
-    float4 enc = Tex1.SampleLevel(Samp, uv, 0);
+    float4 enc = ReadDN(uv);
     linear01Depth = DecodeFloatRG(enc.zw);
     float3 vn = DecodeViewNormalStereo(enc);
     worldNormal = normalize(vn.x * CamRight.xyz + vn.y * CamUp.xyz - vn.z * CamForward.xyz);
 }
 
+// As texturas do OnRenderImage chegam com a linha 0 embaixo (v = 0 e a base da
+// imagem), entao v cresce para CIMA, igual ao viewport da Unity.
 float3 ReconstructWorldPos(float2 uv, float linear01Depth)
 {
     float3 viewRay = CamForward.xyz
         + (uv.x * 2.0 - 1.0) * CamRight.w * CamRight.xyz
-        + (1.0 - uv.y * 2.0) * CamUp.w * CamUp.xyz;
+        + (uv.y * 2.0 - 1.0) * CamUp.w * CamUp.xyz;
     return CameraPos.xyz + viewRay * (linear01Depth * CameraParams.y);
 }
 
@@ -122,7 +135,7 @@ void ComputeOcclusionAndGI(float2 uv, float centerDepth, float3 worldPos, float3
     float intensity = AoParams.y;
     if (mode <= 0 || intensity <= 0.001) return;
 
-    float radiusPx = clamp((AoParams.z * 26.0) / max(centerDepth * CameraParams.y * 0.14, 1.0), 3.0, 34.0);
+    float radiusPx = clamp((AoParams.z * 26.0) / max(centerDepth * CameraParams.y * 0.14, 1.0), 3.0, 34.0) * PxScale();
     float angle = Hash21(uv * ScreenSize.xy) * 6.2831853;
     float s, c;
     sincos(angle, s, c);
@@ -143,7 +156,7 @@ void ComputeOcclusionAndGI(float2 uv, float centerDepth, float3 worldPos, float3
             float2 rot = float2(dirs[k].x * c - dirs[k].y * s, dirs[k].x * s + dirs[k].y * c);
             float2 suv = uv + rot * ScreenSize.zw * radiusPx * (0.4 + 0.1 * k);
             if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
-            float sd = DecodeFloatRG(Tex1.SampleLevel(Samp, suv, 0).zw);
+            float sd = ReadDepth(suv);
             float dz = (centerDepth - sd) * CameraParams.y;
             if (dz > 0.05 && dz < 2.8)
                 occ += saturate(1.0 - dz / 2.8);
@@ -170,7 +183,7 @@ void ComputeOcclusionAndGI(float2 uv, float centerDepth, float3 worldPos, float3
 
                 if (uv1.x >= 0.0 && uv1.x <= 1.0 && uv1.y >= 0.0 && uv1.y <= 1.0)
                 {
-                    float sd1 = DecodeFloatRG(Tex1.SampleLevel(Samp, uv1, 0).zw);
+                    float sd1 = ReadDepth(uv1);
                     float3 wp1 = ReconstructWorldPos(uv1, sd1);
                     float3 v1 = wp1 - worldPos;
                     float l1 = length(v1);
@@ -192,7 +205,7 @@ void ComputeOcclusionAndGI(float2 uv, float centerDepth, float3 worldPos, float3
                 }
                 if (uv2.x >= 0.0 && uv2.x <= 1.0 && uv2.y >= 0.0 && uv2.y <= 1.0)
                 {
-                    float sd2 = DecodeFloatRG(Tex1.SampleLevel(Samp, uv2, 0).zw);
+                    float sd2 = ReadDepth(uv2);
                     float3 wp2 = ReconstructWorldPos(uv2, sd2);
                     float3 v2 = wp2 - worldPos;
                     float l2 = length(v2);
@@ -225,7 +238,7 @@ void ComputeOcclusionAndGI(float2 uv, float centerDepth, float3 worldPos, float3
             float3 bitangent = cross(worldNormal, tangent);
             float3 rayDirW = normalize(worldNormal + (tangent * c + bitangent * s) * 0.75);
             float2 rayUv = float2(dot(rayDirW, CamRight.xyz) / max(CamRight.w, 0.1),
-                                  -dot(rayDirW, CamUp.xyz) / max(CamUp.w, 0.1));
+                                  dot(rayDirW, CamUp.xyz) / max(CamUp.w, 0.1));
             float2 curUv = uv;
             float2 stepUv = rayUv * 0.018;
             [loop]
@@ -233,7 +246,7 @@ void ComputeOcclusionAndGI(float2 uv, float centerDepth, float3 worldPos, float3
             {
                 curUv += stepUv;
                 if (curUv.x < 0.01 || curUv.x > 0.99 || curUv.y < 0.01 || curUv.y > 0.99) break;
-                float rd = DecodeFloatRG(Tex1.SampleLevel(Samp, curUv, 0).zw);
+                float rd = ReadDepth(curUv);
                 float3 rwp = ReconstructWorldPos(curUv, rd);
                 float dist = length(rwp - worldPos);
                 if (dist > 0.15 && dist < 8.5)
@@ -262,7 +275,7 @@ void ComputeOcclusionAndGI(float2 uv, float centerDepth, float3 worldPos, float3
             {
                 float2 suv = uv + dir * ScreenSize.zw * radiusPx * ((float)step / 3.0);
                 if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
-                float sd = DecodeFloatRG(Tex1.SampleLevel(Samp, suv, 0).zw);
+                float sd = ReadDepth(suv);
                 float3 wp = ReconstructWorldPos(suv, sd);
                 float3 dv = wp - worldPos;
                 float dl = length(dv);
@@ -285,7 +298,7 @@ float ComputeContactShadow(float2 uv, float centerDepth)
     float2 toSun = SunScreenPos.xy - uv;
     float len = length(toSun);
     if (len < 1e-4) return 1.0;
-    float2 stepDir = (toSun / len) * ScreenSize.zw * 4.5;
+    float2 stepDir = (toSun / len) * ScreenSize.zw * 4.5 * PxScale();
 
     float occ = 0.0;
     [unroll]
@@ -293,68 +306,276 @@ float ComputeContactShadow(float2 uv, float centerDepth)
     {
         float2 suv = uv + stepDir * (float)i;
         if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) break;
-        float sd = DecodeFloatRG(Tex1.SampleLevel(Samp, suv, 0).zw);
-        float diff = centerDepth - sd;
-        if (diff > 0.00035 && diff < 0.0075)
+        float sd = ReadDepth(suv);
+        // Em metros: o limite antigo aceitava ate 9 m, e a personagem sujava de sombra o que estava longe atras dela.
+        float diff = (centerDepth - sd) * CameraParams.y;
+        if (diff > 0.04 + centerDepth * CameraParams.y * 0.004 && diff < 0.6)
             occ += (1.0 - (float)i / 7.0);
     }
     return 1.0 - saturate(occ * 0.24 * CameraPos.w);
+}
+
+// v = ponto relativo a camera. Devolve o uv da textura e a profundidade em metros.
+bool ProjectView(float3 v, out float2 uv, out float viewZ)
+{
+    viewZ = dot(v, CamForward.xyz);
+    float invZ = 1.0 / max(viewZ, 0.05);
+    uv = 0.5 + 0.5 * invZ * float2(dot(v, CamRight.xyz) / CamRight.w, dot(v, CamUp.xyz) / CamUp.w);
+    return viewZ > 0.05 && all(uv > 0.004) && all(uv < 0.996);
+}
+
+// Ray march no espaco do mundo. rgb = cor refletida, a = confianca do acerto.
+// O ponto so vale quando o raio passa logo atras de uma superficie. Sem o limite de
+// espessura, personagens viravam copias deslocadas no chao.
+float4 TraceReflection(float3 worldPos, float3 worldNormal, float3 refl)
+{
+    int steps = clamp((int)(PostParams.w + 0.5), 4, 20);
+    float3 origin = worldPos + worldNormal * 0.05 - CameraPos.xyz;
+    // O raio so acerta o que esta a partir da profundidade dele. Sem isto, a agua atras da
+    // personagem refletia a propria personagem: um rastro de chuvisco em volta do corpo.
+    float originZ = dot(origin, CamForward.xyz);
+    float prevT = 0.0;
+    [loop]
+    for (int k = 1; k <= steps; k++)
+    {
+        float s = (float)k / (float)steps;
+        float t = 12.0 * s * s;
+        float2 cur; float rayZ;
+        if (!ProjectView(origin + refl * t, cur, rayZ)) break;
+        float sd = ReadDepth(cur);
+        float behind = rayZ - sd * CameraParams.y;
+        if (sd < 0.994 && behind > 0.0)
+        {
+            float lo = prevT, hi = t;
+            float surfZ = rayZ - behind;
+            [unroll]
+            for (int b = 0; b < 4; b++)
+            {
+                float mid = (lo + hi) * 0.5;
+                float2 muv; float mz;
+                ProjectView(origin + refl * mid, muv, mz);
+                float md = ReadDepth(muv) * CameraParams.y;
+                if (mz > md) { hi = mid; cur = muv; behind = mz - md; surfZ = md; }
+                else lo = mid;
+            }
+            if (behind < 0.12 + hi * 0.03 && surfZ > min(originZ, surfZ + behind) - 0.04)
+            {
+                float edge = saturate(min(min(cur.x, 1.0 - cur.x), min(cur.y, 1.0 - cur.y)) * 8.0);
+                return float4(ToLinear(Tex0.SampleLevel(Samp, cur, 0).rgb), edge * (1.0 - hi / 12.0));
+            }
+        }
+        prevT = t;
+    }
+    return float4(0.0, 0.0, 0.0, 0.0);
+}
+
+// 0..1: superficie lisa em volta do ponto. Folha de capim tem vizinho em toda profundidade, piso nao.
+float SmoothAround(float2 uv, float3 worldPos, float3 worldNormal)
+{
+    static const float2 ring[8] = {
+        float2(1.0, 0.0), float2(-1.0, 0.0), float2(0.0, 1.0), float2(0.0, -1.0),
+        float2(0.45, 0.45), float2(-0.45, 0.45), float2(0.45, -0.45), float2(-0.45, -0.45)
+    };
+    float dist = length(worldPos - CameraPos.xyz);
+    float2 r = max(0.5 * 0.30 / max(dist, 0.5) / float2(CamRight.w, CamUp.w), 2.0 * ScreenSize.zw);
+    float tol = 0.022 + dist * 0.003;
+    float flat = 0.0;
+    [unroll]
+    for (int i = 0; i < 8; i++)
+    {
+        float2 q = clamp(uv + ring[i] * r, 0.002, 0.998);
+        float off = abs(dot(ReconstructWorldPos(q, ReadDepth(q)) - worldPos, worldNormal));
+        flat += off < tol ? 1.0 : 0.0;
+    }
+    return smoothstep(0.70, 1.0, flat / 8.0);
 }
 
 float3 ComputeSSR(float2 uv, float3 worldPos, float3 worldNormal, float3 viewRay)
 {
     float ssrAmt = ShaderParams2.x;
     if (ssrAmt <= 0.001) return float3(0.0, 0.0, 0.0);
-
     float3 refl = reflect(viewRay, worldNormal);
-    if (refl.y < -0.15) return float3(0.0, 0.0, 0.0);
+    float fresnel = pow(1.0 - saturate(dot(worldNormal, -viewRay)), 3.0);
+    if (refl.y < -0.15 || fresnel < 0.05) return float3(0.0, 0.0, 0.0);
+    float smoothSurf = SmoothAround(uv, worldPos, worldNormal);
+    if (smoothSurf <= 0.01) return float3(0.0, 0.0, 0.0);
+    float4 hit = TraceReflection(worldPos, worldNormal, refl);
+    return hit.rgb * hit.a * fresnel * ssrAmt * smoothSurf;
+}
 
-    float3 viewDir = -viewRay;
-    float fresnel = pow(1.0 - saturate(dot(worldNormal, viewDir)), 3.0);
-    if (fresnel < 0.05) return float3(0.0, 0.0, 0.0);
+// Ceu visto na agua: nuvens na chuva, ceu limpo enquanto seca.
+float3 WaterSky(float3 dir, float night, float rain)
+{
+    float3 clearSky = lerp(float3(0.30, 0.42, 0.58), float3(0.035, 0.055, 0.110), night);
+    // Mais escuro que a neblina ao fundo: agua mais clara que o cenario parecia leite no chao.
+    float3 cloud = lerp(float3(0.115, 0.138, 0.172), float3(0.022, 0.033, 0.060), night);
+    cloud *= lerp(0.70, 1.35, ValueNoise(dir.xz / max(dir.y + 0.35, 0.12) * 1.6 + CameraParams.z * float2(0.04, 0.02)));
+    return lerp(clearSky, cloud, smoothstep(0.0, 0.35, rain));
+}
 
-    // Ray Marching em Screen-Space com refinamento de profundidade
-    int steps = clamp((int)(PostParams.w + 0.5), 4, 20);
-    float2 reflScreen = float2(dot(refl, CamRight.xyz) / max(CamRight.w, 0.1),
-                               -dot(refl, CamUp.xyz) / max(CamUp.w, 0.1));
-    float2 stepUv = reflScreen * (0.28 / (float)steps);
-    float rayDist = 0.0;
-    float stepDist = 22.0 / (float)steps;
+float WaterEdge(float2 uv)
+{
+    // Lateral estreita: a faixa larga deixava agua clara colada nas bordas da tela.
+    float2 e = saturate(min(uv - 0.004, 0.996 - uv) * float2(45.0, 6.0));
+    return smoothstep(0.0, 1.0, e.x) * smoothstep(0.0, 1.0, e.y);
+}
 
+// Reflexo das pocas: alcanca 70 m, com passos curtos perto (pernas, pedras) e longos ao fundo.
+// Perto da borda da tela o reflexo some aos poucos e da lugar ao ceu.
+// hidden = parte do caminho escondida atras de algo: ali a agua fica escura, nao com cor de ceu.
+float4 TraceWater(float2 uv, float3 worldPos, float3 n, float3 refl, float3 sky, float rain, out float hidden)
+{
+    const int steps = 88;
+    float3 origin = worldPos + n * 0.05 - CameraPos.xyz;
+    // O raio so acerta o que esta a partir da profundidade dele. Sem isto, a agua atras da
+    // personagem refletia a propria personagem: um rastro de chuvisco em volta do corpo.
+    float originZ = dot(origin, CamForward.xyz);
+    float prevT = 0.0, prevZ = originZ;
+    float covered = 0.0;
     float2 cur = uv;
+    hidden = 0.0;
+    // Passos iguais em pixels: passos iguais em metros deixavam a beira do reflexo em degraus.
+    float dz = dot(refl, CamForward.xyz);
+    float reach = dz < 0.0 ? min(70.0, (originZ - 0.1) / -dz) : 70.0;
+    if (reach < 0.05) return float4(0.0, 0.0, 0.0, 0.0);
+    float endZ = originZ + reach * dz;
+    float2 uvA, uvB; float zA, zB;
+    ProjectView(origin, uvA, zA);
+    ProjectView(origin + refl * reach, uvB, zB);
+    float2 dir = uvB - uvA;
+    float2 room = (dir > 0.0 ? 0.997 - uvA : 0.003 - uvA) / (abs(dir) < 1e-5 ? 1e-5 : dir);
+    float aMax = saturate(min(abs(dir.x) < 1e-5 ? 1.0 : room.x, abs(dir.y) < 1e-5 ? 1.0 : room.y));
     [loop]
     for (int k = 1; k <= steps; k++)
     {
-        cur += stepUv;
-        rayDist += stepDist;
-        if (cur.x < 0.02 || cur.x > 0.98 || cur.y < 0.02 || cur.y > 0.98) break;
-        float sd = DecodeFloatRG(Tex1.SampleLevel(Samp, cur, 0).zw);
-        if (sd > 0.994)
+        float a = aMax * (float)k / (float)steps;
+        float t = reach * a * originZ / max(a * originZ + (1.0 - a) * endZ, 1e-4);
+        float rayZ;
+        // Fora da tela nao ha imagem: fica o ceu. Repetir a borda esticava faixas verticais na agua.
+        if (!ProjectView(origin + refl * t, cur, rayZ)) { hidden = covered / (float)k; return float4(0.0, 0.0, 0.0, 0.0); }
+        float sd = ReadDepth(cur);
+        // A profundidade tem degraus de ~2 cm: sem folga o raio batia no proprio chao e virava pontilhado.
+        float slack = 0.03 + rayZ * 0.003;
+        float behind = sd < 0.994 ? rayZ - sd * CameraParams.y - slack : -1.0;
+        if (behind > 0.0)
         {
-            float3 skyHit = ToLinear(Tex0.SampleLevel(Samp, cur, 0).rgb);
-            return skyHit * fresnel * ssrAmt * 0.60;
-        }
-        float3 hitWp = ReconstructWorldPos(cur, sd);
-        float sceneDist = length(hitWp - worldPos);
-        if (sceneDist < rayDist && sceneDist > 0.12 && hitWp.y > worldPos.y + 0.04)
-        {
-            // Refinamento binario de 2 passos para acerto fino da borda
-            float2 lo = cur - stepUv;
-            float2 hi = cur;
-            [unroll]
-            for (int b = 0; b < 2; b++)
+            float thick = 0.16 + t * 0.05;
+            if (behind < thick + abs(rayZ - prevZ))
             {
-                float2 mid = (lo + hi) * 0.5;
-                float md = DecodeFloatRG(Tex1.SampleLevel(Samp, mid, 0).zw);
-                float3 mwp = ReconstructWorldPos(mid, md);
-                if (length(mwp - worldPos) < rayDist) hi = mid; else lo = mid;
+                float lo = prevT, hi = t;
+                float surfZ = rayZ - behind;
+                float2 hitUv = cur;
+                // Se o refino escorregar para fora da silhueta, vale o ponto grosso.
+                float cBehind = behind + slack, cSurfZ = rayZ - cBehind;
+                [unroll]
+                for (int b = 0; b < 6; b++)
+                {
+                    float mid = (lo + hi) * 0.5;
+                    float2 muv; float mz;
+                    ProjectView(origin + refl * mid, muv, mz);
+                    float md = ReadDepth(muv) * CameraParams.y;
+                    if (mz > md + slack) { hi = mid; hitUv = muv; behind = mz - md; surfZ = md; }
+                    else lo = mid;
+                }
+                if (behind >= thick && cBehind < thick) { hi = t; hitUv = cur; behind = cBehind; surfZ = cSurfZ; }
+                // O lago ao lado fica na altura do chao: um raio que sobe nao pode acertar nele.
+                float hitY = (origin + refl * hi).y - (worldPos.y - CameraPos.y);
+                if (behind < thick && surfZ > min(originZ, surfZ + behind) - 0.04 && hitY > 0.06 + hi * 0.01)
+                {
+                    float2 soft = ScreenSize.zw * PxScale() * (0.6 + min(hi, 20.0) * 0.05);
+                    float3 c = ToLinear((Tex0.SampleLevel(Samp, hitUv + soft * float2(1.0, 0.4), 0).rgb
+                                       + Tex0.SampleLevel(Samp, hitUv + soft * float2(-0.4, 1.0), 0).rgb
+                                       + Tex0.SampleLevel(Samp, hitUv + soft * float2(-1.0, -0.4), 0).rgb
+                                       + Tex0.SampleLevel(Samp, hitUv + soft * float2(0.4, -1.0), 0).rgb) * 0.25);
+                    // A chuva tambem encobre o que esta longe no reflexo.
+                    c = lerp(c, sky, saturate(hi / 90.0) * rain * 0.7);
+                    hidden = covered / (float)k;
+                    return float4(c, WaterEdge(hitUv) * (1.0 - smoothstep(50.0, 70.0, hi)));
+                }
             }
-            float3 hitCol = ToLinear(Tex0.SampleLevel(Samp, hi, 0).rgb);
-            float edge = saturate(min(min(hi.x, 1.0 - hi.x), min(hi.y, 1.0 - hi.y)) * 8.0);
-            return hitCol * fresnel * ssrAmt * edge * 1.15;
+            else covered += 1.0;
         }
+        prevT = t;
+        prevZ = rayZ;
     }
-    return float3(0.0, 0.0, 0.0);
+    hidden = covered / (float)steps;
+    float endD = ReadDepth(cur);
+    if (endD < 0.994) return float4(0.0, 0.0, 0.0, 0.0);
+    return float4(ToLinear(Tex0.SampleLevel(Samp, cur, 0).rgb), WaterEdge(cur) * (1.0 - rain * 0.8));
+}
+
+// Aneis dos pingos na agua: uma gota por celula de 45 cm, em instantes diferentes.
+float2 RainRipples(float2 xz)
+{
+    float2 g = xz / 0.45;
+    float2 cell = floor(g);
+    float h = Hash21(cell + 17.3);
+    float phase = CameraParams.z * 1.3 + h * 7.0;
+    float2 drop = 0.5 + 0.22 * (float2(Hash21(cell + floor(phase)), Hash21(cell + 41.7 + floor(phase))) * 2.0 - 1.0);
+    float2 d = frac(g) - drop;
+    float r = length(d);
+    float age = frac(phase);
+    float ring = r - age * 0.28;
+    return d / max(r, 0.01) * sin(ring * 55.0) * exp2(-ring * ring * 700.0) * (1.0 - age);
+}
+
+// 0..1: quanto capim baixo cerca o ponto. Olha 12 pontos do chao em volta: conta os que estao tapados
+// por algo baixo. Personagem, poste e arvore continuam tapando 1 m acima e nao contam.
+float LowGrass(float3 worldPos, float worldDist)
+{
+    static const float2 ring[12] = {
+        float2( 0.22, 0.00), float2( 0.00, 0.22), float2(-0.22, 0.00), float2( 0.00,-0.22),
+        float2( 0.42, 0.24), float2( 0.24,-0.42), float2(-0.42,-0.24), float2(-0.24, 0.42),
+        float2( 0.70,-0.18), float2( 0.18, 0.70), float2(-0.70, 0.18), float2(-0.18,-0.70)
+    };
+    float hits = 0.0, seen = 0.0;
+    [unroll]
+    for (int i = 0; i < 12; i++)
+    {
+        float3 v = worldPos + float3(ring[i].x, 0.0, ring[i].y) - CameraPos.xyz;
+        float2 q; float z;
+        if (!ProjectView(v, q, z)) continue;
+        seen += 1.0;
+        float front = z - ReadDepth(q) * CameraParams.y;
+        if (front < 0.06 + worldDist * 0.006 || front > 3.0) continue;
+        float3 top = ReconstructWorldPos(q, ReadDepth(q));
+        top.y = worldPos.y + 1.0;
+        float2 tq; float tz;
+        bool tall = ProjectView(top - CameraPos.xyz, tq, tz) && abs(tz - ReadDepth(tq) * CameraParams.y) < 0.6;
+        hits += tall ? 0.0 : 1.0;
+    }
+    return smoothstep(0.10, 0.38, hits / max(seen, 4.0));
+}
+
+// 0..1: agua acumulada. So chao plano de verdade; copa de arvore e capim ficam fora.
+float PuddleMask(float2 uv, float3 worldPos, float3 worldNormal, float worldDist, float wetness)
+{
+    float flatMask = smoothstep(0.93, 0.985, worldNormal.y) * (1.0 - smoothstep(110.0, 180.0, worldDist));
+    if (flatMask <= 0.001) return 0.0;
+    float n = ValueNoise(worldPos.xz * 0.33) * 0.72 + ValueNoise(worldPos.xz * 1.15 + 9.1) * 0.28;
+    // O chao molha primeiro; a agua so comeca a juntar depois, das partes baixas para fora.
+    float fill = saturate((wetness - 0.22) / 0.78);
+    if (fill <= 0.001) return 0.0;
+    float level = lerp(0.93, 0.56, fill);
+    float mask = smoothstep(level, level + 0.07, n) * flatMask;
+    if (mask <= 0.001) return 0.0;
+
+    float2 o = min(0.35 / max(worldDist, 1.0), 0.08) * 0.5 / float2(CamRight.w, CamUp.w);
+    [unroll]
+    for (int i = 0; i < 4; i++)
+    {
+        float2 suv = uv + o * float2(i < 2 ? (i * 2 - 1) : 0, i < 2 ? 0 : (i * 2 - 5));
+        // Fora da tela nao ha profundidade: sem isto a poca era cortada na borda de baixo.
+        suv = clamp(suv, 0.002, 0.998);
+        float3 wp = ReconstructWorldPos(suv, ReadDepth(suv));
+        float3 dv = wp - worldPos;
+        // Quem esta na frente (perna, pedra) nao apaga a poca; degrau para baixo apaga.
+        float drop = -dot(dv, worldNormal) - 0.04 - worldDist * 0.004;
+        mask *= 1.0 - saturate(drop * 12.0);
+    }
+    // Entre os fios de capim a agua virava mancha clara espalhada.
+    if (mask > 0.004) mask *= 1.0 - LowGrass(worldPos, worldDist);
+    return mask;
 }
 
 float3 ComputeSunShafts(float2 uv)
@@ -372,7 +593,7 @@ float3 ComputeSunShafts(float2 uv)
     {
         cur += delta;
         if (cur.x < 0.0 || cur.x > 1.0 || cur.y < 0.0 || cur.y > 1.0) break;
-        float d = DecodeFloatRG(Tex1.SampleLevel(Samp, cur, 0).zw);
+        float d = ReadDepth(cur);
         float skyMask = smoothstep(0.96, 0.996, d);
         if (skyMask > 0.01)
             accum += ToLinear(Tex0.SampleLevel(Samp, cur, 0).rgb) * skyMask * illum;
@@ -403,7 +624,7 @@ float4 PSWorldLighting(VSOut i) : SV_TARGET
 
     float3 viewRay = normalize(CamForward.xyz
         + (i.uv.x * 2.0 - 1.0) * CamRight.w * CamRight.xyz
-        + (1.0 - i.uv.y * 2.0) * CamUp.w * CamUp.xyz);
+        + (i.uv.y * 2.0 - 1.0) * CamUp.w * CamUp.xyz);
 
     if (depth > 0.994)
     {
@@ -419,7 +640,7 @@ float4 PSWorldLighting(VSOut i) : SV_TARGET
         col += ComputeSunShafts(i.uv) * 0.6 * (1.0 - rainSky * 0.80);
         if (rainSky > 0.001)
         {
-            float3 stormCloud = lerp(float3(0.11, 0.14, 0.20), float3(0.05, 0.07, 0.12), night);
+            float3 stormCloud = lerp(float3(0.30, 0.34, 0.40), float3(0.05, 0.07, 0.12), night);
             float cloudNoise = ValueNoise(viewRay.xz / max(viewRay.y + 0.35, 0.12) * 1.6 + CameraParams.z * float2(0.04, 0.02));
             stormCloud *= lerp(0.78, 1.25, cloudNoise);
             col = lerp(col, stormCloud, rainSky * 0.72);
@@ -489,7 +710,7 @@ float4 PSWorldLighting(VSOut i) : SV_TARGET
     float3 reflectedSky = lerp(float3(0.90, 0.96, 1.0), float3(0.38, 0.52, 0.85), night);
     col = lerp(col, reflectedSky * Luma(col), fresnel * (1.0 - smoothstep(25.0,110.0,worldDist)));
 
-    // 6b. Piso umido: absorcao uniforme e reflexo especular suave.
+    // 6b. Piso umido e pocas de chuva.
     float emissiveBoost = WeatherParams.x;
     float volFog = WeatherParams.y;
     float rain = saturate(WeatherParams.z);
@@ -498,15 +719,32 @@ float4 PSWorldLighting(VSOut i) : SV_TARGET
 
     if (wetness > 0.001)
     {
-        float floorMask = smoothstep(0.55, 0.85, worldNormal.y) * (1.0 - uiMask)
-                        * (1.0 - smoothstep(45.0, 125.0, worldDist));
-        float film = wetness * floorMask;
-        col *= 1.0 - 0.26 * film;
-        float gloss = pow(saturate(dot(reflect(viewRay, worldNormal), sunDir)), 28.0);
-        float wetSheen = film * (0.04 + 0.32 * pow(saturate(1.0 - ndv), 3.4));
-        float3 skyLight = lerp(float3(0.48, 0.60, 0.76), float3(0.10, 0.15, 0.25), night);
-        col += wetSheen * (skyLight + float3(0.65, 0.78, 1.0) * lightning)
-             + film * sunCol * gloss * 0.14 * (1.0 - rain * 0.7) * (1.0 - night);
+        // Chao molhado so escurece. Somar luz aqui deixava tudo com cara de neve.
+        float damp = smoothstep(0.0, 0.45, wetness) * smoothstep(0.35, 0.85, worldNormal.y) * (1.0 - uiMask)
+                   * (1.0 - smoothstep(110.0, 180.0, worldDist));
+        col *= 1.0 - lerp(0.16, 0.24, night) * damp;
+
+        float puddle = PuddleMask(i.uv, worldPos, worldNormal, worldDist, wetness) * (1.0 - uiMask);
+        [branch]
+        if (puddle > 0.004)
+        {
+            float2 ripple = RainRipples(worldPos.xz) * rain * (1.0 - smoothstep(10.0, 28.0, worldDist));
+            float3 wn = normalize(float3(ripple.x * 0.10, 1.0, ripple.y * 0.10));
+            float3 refl = reflect(viewRay, wn);
+            refl.y = abs(refl.y);
+            float3 sky = WaterSky(refl, night, rain) + float3(0.45, 0.56, 0.78) * (lightning * 0.6);
+            float hidden;
+            float4 hit = TraceWater(i.uv, worldPos, wn, refl, sky, rain, hidden);
+            sky *= 1.0 - 0.75 * saturate(hidden * 1.6);
+            // De noite a cena e escura demais para aparecer na agua sem um reforco.
+            float3 mirror = lerp(sky, hit.rgb * lerp(1.0, 1.25, night), hit.a);
+            float gloss = pow(saturate(dot(refl, sunDir)), lerp(90.0, 45.0, night));
+            mirror += sunCol * gloss * lerp(0.35, 0.55, night) * (1.0 - rain * lerp(0.8, 0.5, night)) * (1.0 - hit.a * 0.7);
+            // De cima se ve o fundo da poca; rasante, vira espelho.
+            float f = 0.14 + 0.78 * pow(saturate(1.0 - dot(wn, viewDir)), 2.2);
+            float3 water = lerp(col * 0.40, mirror, f) + sky * abs(ripple.x + ripple.y) * 0.35;
+            col = lerp(col, water, puddle);
+        }
     }
 
     // 6c. Emissive leve (antes do Bloom para alimentar o prefilter naturalmente, sem estourar UI/pele)
@@ -538,7 +776,7 @@ float4 PSWorldLighting(VSOut i) : SV_TARGET
         float vHeight = exp(-max(worldPos.y - CameraPos.y + 3.0, 0.0) * 0.032);
         float fogAmt = lerp(0.50, 1.0, storm) * (1.0 - exp(-vDist * vDist * (1.1 + effVolFog * 2.8))) * saturate(effVolFog) * lerp(0.68, 1.0, vHeight);
         float3 baseFogCol = lerp(ToLinear(FogColorDensity.rgb), ToLinear(float3(0.08, 0.12, 0.20)), night * 0.75);
-        float3 stormFogCol = lerp(float3(0.14, 0.18, 0.25), float3(0.06, 0.09, 0.15), night) + float3(0.45, 0.56, 0.78) * (lightning * 0.65);
+        float3 stormFogCol = lerp(float3(0.25, 0.285, 0.335), float3(0.06, 0.09, 0.15), night) + float3(0.45, 0.56, 0.78) * (lightning * 0.65);
         float3 vFogCol = lerp(baseFogCol, stormFogCol, rain * 0.85);
 
         // Cortinas de chuva distantes no fundo do vale (35m..180m, ocluidas por depth real!)
@@ -598,8 +836,8 @@ float4 Blur9(float2 uv, float2 dir)
     return float4(sum, 1.0);
 }
 
-float4 PSBloomBlurH(VSOut i) : SV_TARGET { return Blur9(i.uv, float2(ScreenSize.z * 4.0, 0.0)); }
-float4 PSBloomBlurV(VSOut i) : SV_TARGET { return Blur9(i.uv, float2(0.0, ScreenSize.w * 4.0)); }
+float4 PSBloomBlurH(VSOut i) : SV_TARGET { return Blur9(i.uv, float2(ScreenSize.z * 4.0 * PxScale(), 0.0)); }
+float4 PSBloomBlurV(VSOut i) : SV_TARGET { return Blur9(i.uv, float2(0.0, ScreenSize.w * 4.0 * PxScale())); }
 
 // ============================================================
 // PASS 4 — Composite: DoF + CA + CAS + Bloom + Tonemapping + Contraste/Saturacao
@@ -743,7 +981,7 @@ void Gather(uint j,int2 q,uint2 group)
     DecodeDepthNormal(uv,z,n);
     float4 world=float4(ReconstructWorldPos(uv,z),1);
     float4 clip=float4(dot(PrevVP0,world),dot(PrevVP1,world),dot(PrevVP2,world),dot(PrevVP3,world));
-    float2 prevUV=clip.xy/max(clip.w,1e-6)*float2(0.5,-0.5)+0.5;
+    float2 prevUV=clip.xy/max(clip.w,1e-6)*0.5+0.5;
     float3 hist=0;
     float confidence=0;
     if(z>0 && NeuralParams.w>0 && clip.w>0 && all(prevUV>=0) && all(prevUV<1) && z<0.994)
@@ -768,7 +1006,11 @@ void Gather(uint j,int2 q,uint2 group)
             low=min(low,sampleRGB);
             high=max(high,sampleRGB);
         }
-        hist=clamp(hist,low-1.0/255.0,high+1.0/255.0);
+        // Historico muito diferente da vizinhanca e de outra coisa (personagem que se moveu).
+        float3 kept=clamp(hist,low-1.0/255.0,high+1.0/255.0);
+        float3 off=abs(hist-kept);
+        confidence*=1.0-saturate(max(off.r,max(off.g,off.b))*8.0);
+        hist=kept;
     }
     float3 base=rgb;
     if(NeuralParams.x>=3)
@@ -1025,13 +1267,10 @@ float3 ApplyLiquidGlass(float2 uv, float3 baseSrgb)
     float3 tintColor = float3(0.95, 0.97, 1.0);
     glassSrgb = lerp(glassSrgb, tintColor, whiteTint + topLight * 0.045);
 
-    // Wide curved reflection across the lens, including its center.
+    // Brilho largo e curvo na lente. So luz: espelhar a cena aqui duplicava os personagens.
     float2 lensXY = localPos / halfSize;
-    float2 reflectedUV = float2(1.0-uv.x,uv.y) + float2(lensXY.y,lensXY.x)*0.028*GlassParams.w;
-    float3 reflectedScene = GradeColor(SampleBlurredScene(clamp(reflectedUV,0.002,0.998),5.0));
     float band = lensXY.x + lensXY.y*0.54 + 0.37*sin(CameraParams.z*0.35);
     float sheen = exp2(-band*band*3.8);
-    glassSrgb = lerp(glassSrgb,reflectedScene,0.21+0.13*sheen);
     glassSrgb += float3(0.70,0.86,1.0)*(0.065+0.105*sheen);
 
     // Brilho especular duplo (topo-esquerda + rebote canto oposto)
@@ -1118,7 +1357,7 @@ float4 PSComposite(VSOut i) : SV_TARGET
             float2( 1.000,  0.000), float2( 0.707,  0.707), float2( 0.000,  1.000), float2(-0.707,  0.707),
             float2(-1.000,  0.000), float2(-0.707, -0.707), float2( 0.000, -1.000), float2( 0.707, -0.707)
         };
-        float radius = coc * PostParams.x * 6.5;
+        float radius = coc * PostParams.x * 6.5 * PxScale();
         float3 dofSum = col;
         float dofWeight = 1.0;
         [unroll]

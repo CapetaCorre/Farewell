@@ -10,9 +10,9 @@ Mod gráfico, de skins 3D, animações, modo foto e recursos cooperativos (até 
 
 ## Estado deste branch
 
-Este é o branch de testes `dev/experimental`, na versão v1.5.1 do código. Ele ainda não foi validado em jogo e não tem release publicada. O que mudou, o que foi conferido e o que falta testar está em [RETOMADA-FAREWELL.md](RETOMADA-FAREWELL.md).
+Este é o branch de testes `dev/experimental`, na versão v1.5.2 do código. A horda solo, a chuva e as poças foram conferidas em partida solo no Windows. Ainda falta testar o online e parte dos menus com controle, e não há release publicada. O que mudou, o que foi conferido e o que falta testar está em [RETOMADA-FAREWELL.md](RETOMADA-FAREWELL.md).
 
-## Principais Recursos (v1.5.1, branch dev/experimental)
+## Principais Recursos (v1.5.2, branch dev/experimental)
 
 - **Gerenciador nativo de MODS:** botão **MODS** no menu principal e no menu do ESC, com a lista de módulos do Farewell para ligar e desligar.
 - **Opções por módulo:** cada módulo (Skins, Gráficos, Coop e Solo) tem o seu próprio painel de opções dentro de MODS.
@@ -21,6 +21,9 @@ Este é o branch de testes `dev/experimental`, na versão v1.5.1 do código. Ele
 - **Skins 3D Reaproveitáveis nos 8 Personagens:** sistema de esqueleto proxy com 19 ossos normalizados, pré-cache em RAM zero-travada, crossfade suave com pulso de aura (`0.45s`), suporte a texturas multi-material, opção **Com Arma / Sem Arma da Skin Mod** (`model_no_weapon.obj`) e importador automatizado no Blender (`blender/import_glb_skin.py`).
 - **Provador de Animações e Temas por Skin:** variações de movimento configuráveis por skin (*Hatsune Miku*, *Kasane Teto*, *Riven*, *Labubu Red Bull*, *Tung Angelical*), comparação **Tematizada vs. Original**, ajuste de braços/tronco/cabeça e persistência por skin.
 - **Armeiro:** equipamento de armas separadas por skin (como a *Riven Dawnbringer Sword*) com ajuste fino de escala e rotação X/Y/Z.
+- **Horda solo:** o botão **HORDA SOLO** no menu principal abre a Horda e a Horda Infinita sem internet, com escolha de mapa (cinco em cada modo) e onda inicial. Durante a partida, `Insert → Parceiras & Solo` pula para a onda 10, 25 ou 50.
+- **Chuva e poças (`PageDown`):** quatro climas (limpo, chuva fraca, chuva forte e tempestade). O chão molha, junta poças com reflexo da cena e seca depois. De dia, a tempestade deixa o céu nublado e a cena continua clara.
+- **Resolução interna:** o jogo pode ser desenhado em 1440p, 1620p ou 2160p e reduzido para a tela. 1620p e 2160p ainda não foram testados.
 - **Randomizer (`Rando` e `Chaos`) para até 4 Jogadores:** sorteio automático entre `15s` e `45s`, suporte a personagens jogáveis licenciados no pool, validação de integridade por hash via Photon (`F11`) e modo **Chaos** com trocas escalonadas em inimigos próximos.
 - **Festival das Duplas & HUD Cooperativo:** efeitos de palco na sinergia de especiais (com prévia local para testar sozinho), asas de resgate, marcador de parceiro na borda, ping tático com roda radial (`G` / `H`), e suporte completo a **DualSense** (gatilhos, LED e vibração).
 - **Modo Foto + Replay Visual (5s) & Provador 360°:** rebobinamento visual de pose + VFX em partida solo (`F12`), captura instantânea sem travar no online, 3 filtros de câmera, gerador de capa `preview.png` e rastro de esquiva.
@@ -65,7 +68,7 @@ O `install-m1.ps1` já chama o `build.ps1`, então o primeiro comando só serve 
 
 Se o `Assembly-CSharp.dll` do jogo for desconhecido e não houver backup, o instalador para. A opção `-AllowUnknownAssembly` segue mesmo assim, sem restaurar nada, por sua conta e risco.
 
-Esses scripts foram alterados nesta sessão e ainda não foram executados no Windows.
+O `install-m1.ps1` e o `build.ps1` foram usados no Windows para gerar e instalar esta versão.
 
 ### Instalador legado
 
@@ -85,7 +88,7 @@ O `install-loader.ps1` é o caminho antigo. Ele aplica um patch dentro do `Assem
 - Trocar para `enabled=false` no `doorstop_config.ini` desliga o bootstrap.
 - Trocar para `VisualEnabled=false` no `rwby-ge_Data\Farewell_Config.ini` desliga os shaders.
 - Os registros ficam em `rwby-ge_Data\Farewell\farewell_bootstrap.log` e `rwby-ge_Data\output_log.txt`.
-- O aviso do Crash Guard aparece quando a inicialização anterior não terminou bem. Se o suspeito for um mod da pasta de plugins, ele fica desativado até ser ligado de novo em MODS. Se o suspeito for o próprio Farewell, nada é desativado sozinho: use o Modo Seguro do aviso ou as opções acima. Esse comportamento não foi alterado nesta sessão.
+- O aviso do Crash Guard aparece quando a inicialização anterior não terminou bem. Se o suspeito for um mod da pasta de plugins, ele fica desativado até ser ligado de novo em MODS. Se o suspeito for o próprio Farewell, nada é desativado sozinho: use o Modo Seguro do aviso ou as opções acima.
 
 ## Reconstrução temporal
 

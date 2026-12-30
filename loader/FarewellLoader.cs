@@ -533,7 +533,7 @@ public static class FarewellLoader
         {
             Id = id,
             Name = name,
-            Version = "1.5.1",
+            Version = "1.5.2",
             Side = "client-only",
             RequiresRestart = false,
             IsVirtualModule = true,

@@ -40,6 +40,8 @@ internal sealed class Visual
     float sunYaw;
     bool sunYawInit;
 
+    bool timeOfDayApplied;
+
     public void TickSun(LuzConfig cfg)
     {
         if (!active || !mainSun || cfg == null) return;
@@ -50,6 +52,19 @@ internal sealed class Visual
             cfg.TimeOfDay = (cfg.TimeOfDay + Time.deltaTime * hoursPerSec) % 24f;
             ApplyDayNightLighting(cfg);
             return;
+        }
+        if (cfg.HoldTimeOfDay)
+        {
+            ApplyDayNightLighting(cfg);
+            return;
+        }
+        if (timeOfDayApplied)
+        {
+            // Voltou para a luz do mapa: devolve o angulo original do sol.
+            timeOfDayApplied = false;
+            sunYawInit = false;
+            LightBackup sb;
+            if (originalLights.TryGetValue(mainSun, out sb)) mainSun.transform.rotation = sb.rotation;
         }
 
         if (cfg.DynamicSun)
@@ -71,8 +86,10 @@ internal sealed class Visual
         if (!mainSun) return;
         float rain = postFx ? postFx.CurrentRain : 0f;
         float flash = postFx ? postFx.LightningFlash : 0f;
-        if (rain <= 0.005f && flash <= 0.005f && !cfg.DayNightCycle)
+        if (!cfg.UsesTimeOfDay)
         {
+            // Sem ciclo ninguem devolve a luz do mapa a cada quadro: parte sempre dela,
+            // senao o corte da chuva se acumula e o sol cai ate apagar.
             LightBackup b0;
             if (originalLights.TryGetValue(mainSun, out b0))
             {
@@ -85,23 +102,36 @@ internal sealed class Visual
             RenderSettings.ambientEquatorColor = oldEquator;
             RenderSettings.ambientGroundColor = oldGround;
             RenderSettings.ambientIntensity = oldAmbientInt;
-            return;
         }
+        // O shader decide dia/noite pela luz sem chuva: nuvem nao vira noite.
+        if (postFx) postFx.SetDryLight(mainSun.intensity, Luminance(RenderSettings.ambientSkyColor));
         if (rain <= 0.005f && flash <= 0.005f) return;
 
-        // Nuvens carregadas de tempestade: reduz sol direto amarelo, suaviza sombras duras e esfria o ambiente
-        Color stormSunCol = new Color(0.54f, 0.63f, 0.78f);
+        // Dia nublado: o sol direto cai e as sombras somem, mas a nuvem espalha a luz, entao o ambiente
+        // fica cinza e quase tao claro quanto antes. De noite a tempestade nao tira mais luz que a noite.
+        Color stormSunCol = Color.Lerp(new Color(0.54f, 0.63f, 0.78f), new Color(0.80f, 0.86f, 0.94f), dayFactor);
         Color flashCol = new Color(0.82f, 0.90f, 1.0f);
         mainSun.color = Color.Lerp(Color.Lerp(mainSun.color, stormSunCol, rain * 0.78f), flashCol, flash * 0.85f);
-        mainSun.intensity = mainSun.intensity * Mathf.Lerp(1.0f, 0.44f, rain) + flash * 1.45f;
+        mainSun.intensity = mainSun.intensity * Mathf.Lerp(1.0f, Mathf.Lerp(0.80f, 0.66f, dayFactor), rain) + flash * 1.45f;
         mainSun.shadowStrength = Mathf.Clamp01(Mathf.Lerp(mainSun.shadowStrength, 0.30f, rain * 0.88f) + flash * 0.35f);
 
-        Color stormSky = Color.Lerp(new Color(0.10f, 0.14f, 0.22f), new Color(0.24f, 0.30f, 0.40f), dayFactor);
-        Color stormEq  = Color.Lerp(new Color(0.08f, 0.11f, 0.18f), new Color(0.18f, 0.23f, 0.31f), dayFactor);
-        Color stormGnd = Color.Lerp(new Color(0.05f, 0.07f, 0.11f), new Color(0.10f, 0.13f, 0.18f), dayFactor);
+        Color stormSky = Color.Lerp(new Color(0.19f, 0.25f, 0.38f), Overcast(RenderSettings.ambientSkyColor, 1.10f), dayFactor);
+        Color stormEq  = Color.Lerp(new Color(0.16f, 0.21f, 0.32f), Overcast(RenderSettings.ambientEquatorColor, 1.12f), dayFactor);
+        Color stormGnd = Color.Lerp(new Color(0.11f, 0.14f, 0.21f), Overcast(RenderSettings.ambientGroundColor, 1.05f), dayFactor);
         RenderSettings.ambientSkyColor = Color.Lerp(RenderSettings.ambientSkyColor, stormSky, rain * 0.82f) + flashCol * (flash * 0.28f);
         RenderSettings.ambientEquatorColor = Color.Lerp(RenderSettings.ambientEquatorColor, stormEq, rain * 0.82f) + flashCol * (flash * 0.20f);
         RenderSettings.ambientGroundColor = Color.Lerp(RenderSettings.ambientGroundColor, stormGnd, rain * 0.80f);
+    }
+
+    static float Luminance(Color c)
+    {
+        return c.r * 0.2126f + c.g * 0.7152f + c.b * 0.0722f;
+    }
+
+    static Color Overcast(Color c, float gain)
+    {
+        float l = Luminance(c) * gain;
+        return new Color(l * 0.93f, l * 1.0f, l * 1.12f);
     }
 
     void ApplyDayNightLighting(LuzConfig cfg)
@@ -121,6 +151,7 @@ internal sealed class Visual
         LightBackup sunBak;
         if (!originalLights.TryGetValue(mainSun, out sunBak)) return;
 
+        timeOfDayApplied = true;
         mainSun.transform.rotation = Quaternion.Euler(pitch, yaw, 0f);
         mainSun.shadows = LightShadows.Soft;
         mainSun.shadowStrength = Mathf.Lerp(cfg.ShadowStrength, 0.72f, nightFactor);
@@ -321,7 +352,7 @@ internal sealed class Visual
 
     void UpdateLightsLive(LuzConfig cfg)
     {
-        if (cfg.DayNightCycle && mainSun)
+        if (cfg.UsesTimeOfDay && mainSun)
         {
             ApplyDayNightLighting(cfg);
             return;
@@ -436,10 +467,21 @@ internal sealed class Visual
 
 internal sealed class LuzPostFX : MonoBehaviour
 {
+    bool dryLight;
+    float drySunInt, drySkyLum;
+
+    public void SetDryLight(float sunIntensity, float skyLuminance)
+    {
+        dryLight = true;
+        drySunInt = sunIntensity;
+        drySkyLum = skyLuminance;
+    }
+
     Camera cam;
     Light sun;
     LuzConfig cfg;
     readonly TextureUpscaler upscaler = new TextureUpscaler();
+    RenderScale renderScale;
     ShaderBridge bridge;
     CommandBuffer depthCmd;
     RenderTexture rtOutput, rtDepthNormals;
@@ -486,6 +528,8 @@ internal sealed class LuzPostFX : MonoBehaviour
         bridge = new ShaderBridge(hlslPath);
         EnsureRenderTextures(Math.Max(1, cam.pixelWidth), Math.Max(1, cam.pixelHeight));
         AttachDepthCommandBuffer();
+        if (renderScale) renderScale.Detach();
+        renderScale = RenderScale.Attach(cam, cfg);
         initialized = true;
     }
 
@@ -493,7 +537,6 @@ internal sealed class LuzPostFX : MonoBehaviour
     float currentWetness;
     float weatherTimer;
     bool weatherTimerInit;
-    int lastWeatherMode = -1;
     float lightningTimer = 7f;
     float lightningAge = 99f;
     float lightningFlash;
@@ -864,19 +907,12 @@ internal sealed class LuzPostFX : MonoBehaviour
 
         float targetRain = cfg.WeatherMode == 1 ? 0.36f : (cfg.WeatherMode == 2 ? 0.76f : (cfg.WeatherMode == 3 ? 1.0f : 0f));
 
-        // Quando o usuario troca manualmente no PageDown (WeatherAuto == false), responde rapido e ja mostra as pocas crescendo em poucos segundos
-        bool manualSwitch = !cfg.WeatherAuto && cfg.WeatherMode != lastWeatherMode;
-        lastWeatherMode = cfg.WeatherMode;
-        if (manualSwitch && targetRain > 0.05f && currentWetness < 0.25f)
-            currentWetness = 0.28f;
-
-        float rainRate = cfg.WeatherAuto ? 0.35f : 2.2f;
-        currentRain = Mathf.MoveTowards(currentRain, targetRain, dt * rainRate);
-
+        // A chuva engrossa em ~3 s. O chao molha antes e as pocas enchem aos poucos ate completar:
+        // chuva fraca ~70 s, forte ~40 s, tempestade ~25 s. Depois da chuva, secam em ate ~2 min.
+        currentRain = Mathf.MoveTowards(currentRain, targetRain, dt * 0.35f);
         float targetWet = targetRain > 0.05f ? Mathf.Clamp01(0.32f + targetRain * 0.68f) : 0f;
-        float wetUpRate = cfg.WeatherAuto ? (0.09f + currentRain * 0.08f) : 0.42f;
-        float wetDryRate = cfg.WeatherAuto ? 0.025f : 0.28f;
-        currentWetness = Mathf.MoveTowards(currentWetness, targetWet, dt * (targetWet > currentWetness ? wetUpRate : wetDryRate));
+        float wetRate = targetWet > currentWetness ? (cfg.WeatherMode == 3 ? 0.040f : (cfg.WeatherMode == 2 ? 0.021f : 0.008f)) : 0.0083f;
+        currentWetness = Mathf.MoveTowards(currentWetness, targetWet, dt * wetRate);
 
         // Relampagos ocasionais no modo Tempestade (modo 3)
         if (cfg.WeatherMode == 3 && currentRain > 0.75f)
@@ -907,6 +943,7 @@ internal sealed class LuzPostFX : MonoBehaviour
     public void UpdateConfig(LuzConfig config)
     {
         cfg = config;
+        if (renderScale) renderScale.UpdateConfig(config);
     }
 
     public bool ReloadShader()
@@ -989,7 +1026,8 @@ internal sealed class LuzPostFX : MonoBehaviour
 
         Color sky = RenderSettings.ambientSkyColor;
         float skyLum = sky.r * 0.2126f + sky.g * 0.7152f + sky.b * 0.0722f;
-        float nightFactor = Mathf.Clamp01(1f - (skyLum * 1.6f + sunInt * 0.45f));
+        float nightFactor = dryLight ? Mathf.Clamp01(1f - (drySkyLum * 1.6f + drySunInt * 0.45f))
+            : Mathf.Clamp01(1f - (skyLum * 1.6f + sunInt * 0.45f));
 
         Vector3 sunWorldFar = ct.position + sunDir * 500f;
         Vector3 sunVp = cam.WorldToViewportPoint(sunWorldFar);
@@ -1013,7 +1051,7 @@ internal sealed class LuzPostFX : MonoBehaviour
             CameraParams = new Vector4(cam.nearClipPlane, cam.farClipPlane, Time.time, nightFactor),
             SunDirIntensity = new Vector4(sunDir.x, sunDir.y, sunDir.z, sunInt),
             SunColorTemp = new Vector4(effSun.x, effSun.y, effSun.z, sunVis),
-            SunScreenPos = new Vector4(sunVp.x, 1f - sunVp.y, sunDotCam, sun != null ? 1f : 0.4f),
+            SunScreenPos = new Vector4(sunVp.x, sunVp.y, sunDotCam, sun != null ? 1f : 0.4f),
             FogColorDensity = new Vector4(fogCol.r * 0.7f, fogCol.g * 0.7f, fogCol.b * 0.7f, cfg.EnableAtmos ? cfg.AtmosScatter : 0f),
             AoParams = new Vector4(cfg.EnableAo ? cfg.AoMode : 0, cfg.AoIntensity, cfg.AoRadius, cfg.GiBounce),
             ShaderParams2 = new Vector4(cfg.EnableSsr ? cfg.SsrIntensity : 0f, cfg.EnableFresnel ? cfg.FresnelStrength : 0f, cfg.EnableSss ? cfg.SssStrength : 0f, cfg.EnableTriplanar ? cfg.TriplanarStrength : 0f),
@@ -1039,7 +1077,7 @@ internal sealed class LuzPostFX : MonoBehaviour
             GlassParams = glassOpen
                 ? new Vector4(1f, 24f * Mathf.Clamp(h / 1080f, 0.7f, 1.5f), 0.17f, 1.35f)
                 : Vector4.zero,
-            NeuralParams = new Vector4(cfg.NeuralRenderMode, cfg.NeuralRenderMode >= 2 || cfg.EnableSharpen ? cfg.NeuralStrength : 0f, cfg.NeuralAntiAlias, 0f),
+            NeuralParams = new Vector4(h > Screen.height * 1.6f ? Mathf.Min(cfg.NeuralRenderMode, 2) : cfg.NeuralRenderMode, cfg.NeuralRenderMode >= 2 || cfg.EnableSharpen ? cfg.NeuralStrength : 0f, cfg.NeuralAntiAlias, 0f),
             WeatherParams = new Vector4(
                 cfg.EnableEmissive ? cfg.EmissiveBoost : 0f,
                 cfg.EnableVolumetricFog ? cfg.VolumetricFogDensity : 0f,
@@ -1065,6 +1103,8 @@ internal sealed class LuzPostFX : MonoBehaviour
     public void Cleanup()
     {
         upscaler.Clear();
+        if (renderScale) renderScale.Detach();
+        renderScale = null;
         initialized = false;
         if (rainObj) { UnityEngine.Object.Destroy(rainObj); rainObj = null; rainPS = null; }
         if (farRainObj) { UnityEngine.Object.Destroy(farRainObj); farRainObj = null; farRainPS = null; }

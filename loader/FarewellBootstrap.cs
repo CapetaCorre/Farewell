@@ -13,7 +13,6 @@ namespace Doorstop
         static bool s_hooked;
         static bool s_disabled;
         static bool s_bootInvoked;
-        static object s_bootHarmony;
 
         public static void Start()
         {
@@ -155,7 +154,6 @@ namespace Doorstop
                 }
 
                 Harmony h = new Harmony("farewell.core.boot");
-                s_bootHarmony = h;
                 MethodInfo postfix = typeof(Entrypoint).GetMethod("OnApplicationManagerAwakePostfix", BindingFlags.Static | BindingFlags.NonPublic);
                 h.Patch(awake, null, new HarmonyMethod(postfix), null, null, null);
                 Log("HarmonyX Postfix aplicado em ApplicationManager.Awake() (farewell.core.boot).");
@@ -215,25 +213,15 @@ namespace Doorstop
 
                 s_bootInvoked = true;
                 bootMethod.Invoke(null, null);
-                try { UnpatchBoot(); }
-                catch (Exception exUnpatch) { Log("UnpatchBoot falhou: " + exUnpatch.Message); }
+                // Nao chamar UnpatchSelf() aqui: este codigo roda dentro do proprio detour, e o MonoMod espera
+                // as chamadas ativas terminarem antes de remover o hook. A thread principal trava para sempre.
+                // O hook fica instalado e s_bootInvoked transforma as proximas chamadas em no-op.
                 Log("FarewellLoader.Boot() invocado com sucesso via Postfix.");
             }
             catch (Exception ex)
             {
                 Log("EXCECAO em OnApplicationManagerAwakePostfix(): " + ex);
             }
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        static void UnpatchBoot()
-        {
-            try
-            {
-                Harmony h = s_bootHarmony as Harmony;
-                if (h != null) h.UnpatchSelf();
-            }
-            catch (Exception ex) { Log("UnpatchSelf falhou: " + ex.Message); }
         }
 
         static void Log(string msg)

@@ -400,7 +400,44 @@ internal sealed partial class ShaderBridge : IDisposable
         return hr >= 0 && shader != IntPtr.Zero;
     }
 
+    // Compilar leva segundos e acontecia de novo a cada F4, modo foto e troca de mapa. O bytecode
+    // fica guardado enquanto o arquivo .hlsl for o mesmo; o cache segura uma referencia de cada blob.
+    static readonly System.Collections.Generic.Dictionary<string, IntPtr> blobCache = new System.Collections.Generic.Dictionary<string, IntPtr>();
+    static byte[] blobCacheSource;
+
+    static bool SameSource(byte[] a, byte[] b)
+    {
+        if (a == null || b == null || a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+        return true;
+    }
+
     IntPtr CompileBlob(byte[] src, string entry, string target)
+    {
+        lock (blobCache)
+        {
+            if (!ReferenceEquals(blobCacheSource, src))
+            {
+                if (!SameSource(blobCacheSource, src))
+                {
+                    foreach (IntPtr old in blobCache.Values) Release(old);
+                    blobCache.Clear();
+                }
+                blobCacheSource = src;
+            }
+            IntPtr blob;
+            if (!blobCache.TryGetValue(entry, out blob))
+            {
+                blob = CompileBlobUncached(src, entry, target);
+                if (blob == IntPtr.Zero) return IntPtr.Zero;
+                blobCache[entry] = blob;
+            }
+            Marshal.AddRef(blob);
+            return blob;
+        }
+    }
+
+    IntPtr CompileBlobUncached(byte[] src, string entry, string target)
     {
         IntPtr code, err;
         int hr = D3DCompile(src, (IntPtr)src.Length, hlslPath, IntPtr.Zero, IntPtr.Zero, entry, target, 0x00008000, 0, out code, out err);
