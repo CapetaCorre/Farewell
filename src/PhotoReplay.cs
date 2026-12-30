@@ -140,6 +140,10 @@ internal sealed class PhotoReplayManager
 
     static readonly FieldInfo fiCanDodge = typeof(PlayerCharacter).GetField("m_canDodge", BindingFlags.Instance | BindingFlags.NonPublic);
     static readonly FieldInfo fiPlayerAnims = typeof(PlayerCharacter).GetField("m_playerAnimations", BindingFlags.Instance | BindingFlags.NonPublic);
+    static readonly FieldBox<PlayerCharacter, bool> fbCanDodge = new FieldBox<PlayerCharacter, bool>(fiCanDodge);
+    PlayerCharacter dodgeClipPlayer;
+    string dodgeLandName, dodgeAirName;
+    float nextDodgeClipRead;
     static FieldInfo fiDodgeLand;
     static FieldInfo fiDodgeAir;
     static bool dodgeFieldsResolved;
@@ -607,7 +611,6 @@ internal sealed class PhotoReplayManager
         }
 
         sourceBones = boneSet.ToArray();
-        EnsureRingBuffersAllocated(sourceBones.Length, staticWeapons.Count);
         nextNearbyVfxScanTime = 0f;
         LastStatus = "Buffer 5s pronto (" + sourceBones.Length + " ossos, " + skinnedParts.Count + " malha(s), " + staticWeapons.Count + " arma(s), VFX ativo).";
     }
@@ -774,7 +777,7 @@ internal sealed class PhotoReplayManager
         ParticleSystem[] allPs = UnityEngine.Object.FindObjectsOfType<ParticleSystem>();
         // Mapa pesado: espaca a varredura para ela custar no maximo ~0,3% do tempo.
         float cost = Time.realtimeSinceStartup - now;
-        nextNearbyVfxScanTime = now + Mathf.Clamp(cost * 300f, 0.45f, 4f);
+        nextNearbyVfxScanTime = now + Mathf.Clamp(cost * 300f, 1f, 5f);
         for (int i = 0; i < allPs.Length; i++)
         {
             ParticleSystem ps = allPs[i];
@@ -800,6 +803,8 @@ internal sealed class PhotoReplayManager
         if (ringCount > 0 && now - lastRecordTime < (1f / 65f))
             return;
         lastRecordTime = now;
+        // So reserva os alguns MB do replay quando vai gravar: online ou com o replay desligado nao gasta nada.
+        EnsureRingBuffersAllocated(sourceBones.Length, staticWeapons.Count);
 
         Vector3 playerPos = player.transform.position;
         RefreshNearbyWorldParticleSystems(playerPos);
@@ -1979,18 +1984,22 @@ internal sealed class PhotoReplayManager
         Camera cam = activeCamera != null ? activeCamera : renderCam;
         if (!cam) return;
 
+        RenderTexture rt = null, rtThumb = null;
+        Texture2D shot = null, crop = null, cover = null;
+        RenderTexture prevActive = RenderTexture.active;
         try
         {
             int w = Mathf.Max(64, Screen.width);
             int h = Mathf.Max(64, Screen.height);
 
-            RenderTexture rt = RenderTexture.GetTemporary(w, h, 24, RenderTextureFormat.ARGB32);
+            rt = RenderTexture.GetTemporary(w, h, 24, RenderTextureFormat.ARGB32);
             RenderTexture prevTarget = cam.targetTexture;
-            RenderTexture prevActive = RenderTexture.active;
-
-            cam.targetTexture = rt;
-            cam.Render();
-            cam.targetTexture = prevTarget;
+            try
+            {
+                cam.targetTexture = rt;
+                cam.Render();
+            }
+            finally { cam.targetTexture = prevTarget; } // senao uma falha aqui deixava a tela do jogo preta
 
             if (kind == 1 || kind == 3)
             {
@@ -1998,7 +2007,7 @@ internal sealed class PhotoReplayManager
                     Directory.CreateDirectory(PhotosDir);
 
                 RenderTexture.active = rt;
-                var shot = new Texture2D(w, h, TextureFormat.RGB24, false);
+                shot = new Texture2D(w, h, TextureFormat.RGB24, false);
                 shot.ReadPixels(new Rect(0, 0, w, h), 0, 0);
                 shot.Apply();
                 RenderTexture.active = prevActive;
@@ -2016,7 +2025,6 @@ internal sealed class PhotoReplayManager
 
                 string fullPath = Path.Combine(PhotosDir ?? Application.dataPath, fileName);
                 File.WriteAllBytes(fullPath, shot.EncodeToPNG());
-                UnityEngine.Object.Destroy(shot);
 
                 if (kind == 3)
                 {
@@ -2039,16 +2047,16 @@ internal sealed class PhotoReplayManager
                     int sy = (h - sq) / 2;
 
                     RenderTexture.active = rt;
-                    var crop = new Texture2D(sq, sq, TextureFormat.RGB24, false);
+                    crop = new Texture2D(sq, sq, TextureFormat.RGB24, false);
                     crop.ReadPixels(new Rect(sx, sy, sq, sq), 0, 0);
                     crop.Apply();
 
                     const int CoverSize = 256;
-                    RenderTexture rtThumb = RenderTexture.GetTemporary(CoverSize, CoverSize, 0, RenderTextureFormat.ARGB32);
+                    rtThumb = RenderTexture.GetTemporary(CoverSize, CoverSize, 0, RenderTextureFormat.ARGB32);
                     Graphics.Blit(crop, rtThumb);
                     RenderTexture.active = rtThumb;
 
-                    var cover = new Texture2D(CoverSize, CoverSize, TextureFormat.RGB24, false);
+                    cover = new Texture2D(CoverSize, CoverSize, TextureFormat.RGB24, false);
                     cover.ReadPixels(new Rect(0, 0, CoverSize, CoverSize), 0, 0);
                     cover.Apply();
                     RenderTexture.active = prevActive;
@@ -2056,24 +2064,26 @@ internal sealed class PhotoReplayManager
                     string previewPath = Path.Combine(folder, "preview.png");
                     File.WriteAllBytes(previewPath, cover.EncodeToPNG());
 
-                    RenderTexture.ReleaseTemporary(rtThumb);
-                    UnityEngine.Object.Destroy(crop);
-                    UnityEngine.Object.Destroy(cover);
-
                     skins.ReloadEntryThumbnail(targetSkinId);
                     LastStatus = "Capa atualizada para '" + targetSkinId + "' (preview.png).";
                     ShowToast("Capa da skin '" + targetSkinId + "' atualizada!");
                 }
             }
 
-            RenderTexture.active = prevActive;
-            RenderTexture.ReleaseTemporary(rt);
         }
         catch (Exception ex)
         {
-            RenderTexture.active = null;
             ShowToast("Erro ao salvar imagem: " + ex.Message);
             Debug.LogWarning("[Luz/Photo] Erro de captura: " + ex);
+        }
+        finally
+        {
+            RenderTexture.active = prevActive;
+            if (rtThumb != null) RenderTexture.ReleaseTemporary(rtThumb);
+            if (rt != null) RenderTexture.ReleaseTemporary(rt);
+            if (shot != null) UnityEngine.Object.Destroy(shot);
+            if (crop != null) UnityEngine.Object.Destroy(crop);
+            if (cover != null) UnityEngine.Object.Destroy(cover);
         }
     }
 
@@ -2340,19 +2350,24 @@ internal sealed class PhotoReplayManager
             Animation anim = player.Animation;
             if (anim != null && fiPlayerAnims != null)
             {
-                object pa = fiPlayerAnims.GetValue(player);
-                if (pa != null)
+                // Os dois nomes so mudam com o personagem; ler por reflexao e copiar o nome a cada quadro gerava lixo.
+                if (!ReferenceEquals(player, dodgeClipPlayer) || now >= nextDodgeClipRead)
                 {
-                    var clipLand = fiDodgeLand != null ? fiDodgeLand.GetValue(pa) as AnimationClip : null;
-                    var clipAir = fiDodgeAir != null ? fiDodgeAir.GetValue(pa) as AnimationClip : null;
-                    if (clipLand != null && anim.IsPlaying(clipLand.name)) return true;
-                    if (clipAir != null && anim.IsPlaying(clipAir.name)) return true;
+                    dodgeClipPlayer = player;
+                    nextDodgeClipRead = now + 1f;
+                    object pa = fiPlayerAnims.GetValue(player);
+                    var clipLand = pa != null && fiDodgeLand != null ? fiDodgeLand.GetValue(pa) as AnimationClip : null;
+                    var clipAir = pa != null && fiDodgeAir != null ? fiDodgeAir.GetValue(pa) as AnimationClip : null;
+                    dodgeLandName = clipLand != null ? clipLand.name : null;
+                    dodgeAirName = clipAir != null ? clipAir.name : null;
                 }
+                if (dodgeLandName != null && anim.IsPlaying(dodgeLandName)) return true;
+                if (dodgeAirName != null && anim.IsPlaying(dodgeAirName)) return true;
             }
 
             if (fiCanDodge != null)
             {
-                bool canDodge = (bool)fiCanDodge.GetValue(player);
+                bool canDodge = fbCanDodge.Get(player);
                 if (!canDodge)
                 {
                     Vector3 curPos = player.transform.position;
@@ -2407,6 +2422,9 @@ internal sealed class PhotoReplayManager
         return null;
     }
 
+    static PlayerCharacter auraKeyPlayer;
+    static string auraKey;
+
     public static Color GetCharacterAuraColor(PlayerCharacter player)
     {
         if (player != null && player.PlayableCharacterDefinition != null)
@@ -2416,8 +2434,13 @@ internal sealed class PhotoReplayManager
                 return new Color(cc.r, cc.g, cc.b, 1f);
         }
 
-        string key = SkinManager.DetectCharacterKey(player).ToLowerInvariant();
-        switch (key)
+        // Chamado por quadro durante a gravacao: guarda a chave do ultimo personagem.
+        if (!ReferenceEquals(player, auraKeyPlayer) || auraKey == null)
+        {
+            auraKey = (SkinManager.DetectCharacterKey(player) ?? "").ToLowerInvariant();
+            auraKeyPlayer = player;
+        }
+        switch (auraKey)
         {
             case "ruby": return new Color(0.95f, 0.14f, 0.22f, 1f);
             case "weiss": return new Color(0.52f, 0.86f, 1.00f, 1f);

@@ -159,13 +159,28 @@ Do GVK, ainda não temos: cabeção, chibi, escala da personagem, câmera invert
 - `src/SkinWeapons.cs`: a arma do jogo acompanha a mão da skin, e as manoplas da Yang (prefab `Yang_PJs`) são ajustadas ao antebraço da skin.
 - `skin.ini` aceita `modWeapon=<personagem>`: a arma que veio no modelo só aparece nesse personagem.
 - Visto em partida solo com Ruby, Weiss, Blake e Yang. Jaune, Nora, Pyrrha e Ren foram conferidos só pelos dados dos prefabs. Falta testar a opção "Ocultar arma incluída na skin", as skins novas em dupla e online.
-- O jogo ainda fica preso ao fechar pela janela. A causa não foi investigada.
+- O jogo ainda fica preso ao fechar pela janela. Ver a versão 2.1.1.
+
+## Versão 2.1.1 (revisão geral: travadas, vazamentos e opções perdidas)
+
+Tudo abaixo saiu de leitura do código. Falta jogar com esta versão antes de publicar.
+
+- Travadas: os shaders compilados ficam guardados em `Farewell\ShaderCache` (`src/ShaderCache.cs`) e são preparados em segundo plano; `VasGuard` lê a memória em partes; a procura do DualSense só acontece quando a lista de controles muda; os menus gravam o arquivo de opções uma vez, e não a cada passo.
+- Fechar o jogo: `CloseHandle` do DualSense esperava uma leitura que podia nunca terminar. Agora a leitura é cancelada antes. É a causa provável do jogo preso ao fechar; confirmar com o controle ligado e dormindo.
+- Memória: skin em uso não sai mais do cache, a limpeza de memória não entra mais em ciclo com as texturas 2x, os gráficos soltam os objetos do D3D11 ao recriar a tela.
+- Lixo por quadro: `src/FieldBox.cs` lê e escreve campos privados do jogo sem alocar (com volta para reflexão); textos do HUD só são montados quando o número muda.
+- Luz: some o quadro claro que aparecia na chuva a cada 0,25 s; as luzes do mapa voltam ao valor original ao sair do ciclo de noite; a luz ambiente não é mais restaurada na cena errada.
+- Opções que não eram salvas: clima, chuva, neblina, reflexo molhado e brilho emissivo. `Restaurar` agora volta todas. O arquivo é gravado ao lado e trocado no fim.
+- Skins: o sorteio devolve a escolha do jogador ao ser desligado; `Recarregar` atualiza todos os personagens; perfil carregado pelo menu nativo também aplica as skins.
+- Dupla: em sala de 3 ou 4, aura e especial vão para todos. O formato da mensagem é o mesmo da 2.1.0.
+- Isolamento: erro num módulo não para os outros, e cada um registra o próprio erro no log sem repetir a cada quadro.
+- Loader: fechar o jogo nos primeiros 5 s não acusa mais travamento; o aviso do Crash Guard só diz que desativou um mod quando desativou.
 
 ## Pendências
 
 1. Teste em jogo, o mesmo da sessão anterior: abrir Mods, entrar e voltar em cada um dos quatro painéis duas vezes, com teclado e com controle. Conferir se os comandos voltam ao fechar, se o foco retorna e se os atalhos ficam bloqueados só com o painel aberto.
 2. Conferir no `output_log.txt` as linhas da ponte (loader escolhido, `ApiVersion`, painéis registrados N/4).
-3. Crash Guard: se o próprio `farewell.dll` falhar ao iniciar, nada é desativado sozinho e o aviso ainda diz "Mod suspeito desativado: farewell". `DisableVisualInConfig` continua sem uso. Ficou de fora por não ser possível testar.
+3. Crash Guard: o aviso agora só diz que um mod foi desativado quando isso aconteceu. Se o próprio `farewell.dll` falhar ao iniciar, ele continua ligado e o aviso informa isso. Falta testar em jogo. `DisableVisualInConfig` continua sem uso.
 4. Ficaram para depois do teste em jogo: navegação explícita do uGUI, ajuste de valores pelo direcional do controle, fechar o menu Insert pelo controle, pausa no solo com painel nativo aberto.
 5. `install-loader.ps1` é o caminho antigo e não copia o Harmony. Usar `install-m1.ps1`. Não rodar os dois na mesma instalação.
 6. Antes de publicar uma release, copiar os arquivos LICENSE originais das dependências.

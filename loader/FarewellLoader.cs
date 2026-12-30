@@ -60,6 +60,7 @@ public static class FarewellLoader
     static string s_iniPath;
     static string s_crashSuspectId = "";
     static string s_crashMessage = "";
+    static bool s_crashSuspectDisabled;
     static bool s_showCrashGuard;
     static bool s_bootLockCleared;
     static readonly List<ModRecord> s_mods = new List<ModRecord>(8);
@@ -366,6 +367,16 @@ public static class FarewellLoader
         catch (Exception ex) { Debug.LogWarning("[FarewellLoader] Nao foi possivel gravar farewell.disabled (Modo Seguro nao persistiu): " + ex.Message); }
     }
 
+    // O farewell.dll nao entra em s_mods, entao o Crash Guard nunca o desativa. O aviso so diz que desativou quando isso aconteceu.
+    static string DescribeCrashAction(string suspectId, bool suspectDisabled)
+    {
+        if (suspectDisabled)
+            return "Mod suspeito desativado: " + suspectId + ".";
+        if (string.Equals(suspectId, "farewell", StringComparison.OrdinalIgnoreCase))
+            return "O Farewell NAO foi desativado e continua ligado.";
+        return "Nenhum mod foi desativado.";
+    }
+
     internal static void InitializeAfterFirstFrame()
     {
         if (s_initialized) return;
@@ -404,9 +415,11 @@ public static class FarewellLoader
                 {
                     suspect.Enabled = false;
                     suspect.LastError = "Desativado pelo Crash Guard apos falha anterior";
+                    s_crashSuspectDisabled = true;
                 }
             }
-            Debug.LogWarning("[FarewellLoader] Crash Guard acionado: " + s_crashMessage);
+            Debug.LogWarning("[FarewellLoader] Crash Guard acionado: " + s_crashMessage +
+                " " + DescribeCrashAction(s_crashSuspectId, s_crashSuspectDisabled));
         }
 
         for (int i = 0; i < s_mods.Count; i++)
@@ -467,7 +480,7 @@ public static class FarewellLoader
         {
             Id = "farewell",
             Name = "Farewell Host",
-            Version = "2.1.0",
+            Version = "2.1.1",
             Side = "client-only",
             RequiresRestart = true,
             DllPath = s_farewellHostDllPath,
@@ -539,7 +552,7 @@ public static class FarewellLoader
         {
             Id = id,
             Name = name,
-            Version = "2.1.0",
+            Version = "2.1.1",
             Side = "client-only",
             RequiresRestart = false,
             IsVirtualModule = true,
@@ -974,11 +987,20 @@ public static class FarewellLoader
             {
                 m_stableTimer += Time.unscaledDeltaTime;
                 if (m_stableTimer >= 5.0f)
+                {
+                    m_stableTimer = 0f; // se o arquivo estiver preso, tenta de novo so daqui a 5 s
                     TryDeleteBootLock();
+                }
             }
 
             if (IsNativeUiOpen && s_activeModsPanel == null)
                 IsNativeUiOpen = false;
+        }
+
+        // Fechar o jogo logo no comeco nao e travamento: sem isto a proxima abertura acusava o Farewell.
+        void OnApplicationQuit()
+        {
+            if (s_initialized && !s_bootLockCleared) TryDeleteBootLock();
         }
 
         static void TryHookAlreadyOpenMainMenu()
@@ -1088,9 +1110,8 @@ public static class FarewellLoader
             if (s_showCrashGuard)
             {
                 s_showCrashGuard = false;
-                string suspect = string.IsNullOrEmpty(s_crashSuspectId) ? "desconhecido" : s_crashSuspectId;
                 string msg = (s_crashMessage ?? "Falha detectada na inicializacao anterior.") +
-                    "\nMod suspeito desativado: " + suspect + ".\nDeseja manter assim ou ativar Modo Seguro?";
+                    "\n" + DescribeCrashAction(s_crashSuspectId, s_crashSuspectDisabled) + "\nDeseja manter assim ou ativar Modo Seguro?";
                 __instance.ShowDialog("FAREWELL CRASH GUARD", msg,
                     delegate
                     {

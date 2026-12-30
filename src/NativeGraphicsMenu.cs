@@ -1154,6 +1154,7 @@ internal sealed class FarewellGraphicsPanelController : PanelController
         if (File.Exists(full))
         {
             fw.Config.Load(full);
+            fw.ApplySkinConfig();
             fw.SaveConfigSafe();
             fw.NotifyPublic("Perfil carregado: " + label);
         }

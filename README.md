@@ -10,7 +10,7 @@ Mod para **RWBY: Grimm Eclipse** com carregador próprio, modos solo e local em 
 
 O Farewell roda pelo `FarewellBootstrap` e `FarewellLoader` via Doorstop, sem alterar o `Assembly-CSharp.dll`. O botão **MODS** (menu principal e ESC) ativa ou configura cada módulo separadamente (Skins, Gráficos, Coop e Solo).
 
-Se uma inicialização falhar antes do menu, o Crash Guard avisa na tela, desativa o plugin suspeito e registra os logs em `rwby-ge_Data\Farewell\farewell_bootstrap.log` e `rwby-ge_Data\output_log.txt`.
+Se uma inicialização falhar antes do menu, o Crash Guard avisa na tela, desativa o plugin suspeito (o próprio Farewell continua ligado, com a opção de Modo Seguro) e registra os logs em `rwby-ge_Data\Farewell\farewell_bootstrap.log` e `rwby-ge_Data\output_log.txt`.
 
 ## O que tem na versão 2.1
 
@@ -35,7 +35,7 @@ Se uma inicialização falhar antes do menu, o Crash Guard avisa na tela, desati
 
 ### Pelo pacote pronto (1-Zip)
 
-Baixe o arquivo `Farewell_v2.1.0.zip` na página de Releases e extraia o conteúdo na pasta raiz do jogo (onde fica o `rwby-ge.exe`). Os seguintes arquivos entram na instalação:
+Baixe o arquivo `Farewell_v<versão>.zip` mais recente na página de Releases e extraia o conteúdo na pasta raiz do jogo (onde fica o `rwby-ge.exe`). Os seguintes arquivos entram na instalação:
 
 - `winhttp.dll` e `doorstop_config.ini` na raiz do jogo.
 - `rwby-ge_Data\Farewell\Core\*.dll` (bootstrap, loader e bibliotecas de apoio).

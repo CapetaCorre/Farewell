@@ -28,7 +28,7 @@ public static class FarewellPlugin
 
 public sealed class Farewell : MonoBehaviour
 {
-    public const string BuildId = "v2.1.0";
+    public const string BuildId = "v2.1.1";
 
     public static Farewell ActiveInstance { get; private set; }
     public static bool IsGraphicsModuleActive { get { return s_graphicsEnabled; } }
@@ -47,7 +47,26 @@ public sealed class Farewell : MonoBehaviour
     internal DuoSkinSync SkinSyncMgr { get { return skinSync; } }
     internal Icons IconsMgr { get { return icons; } }
     internal PlayerCharacter LocalPlayer { get { return local; } }
-    internal void SaveConfigSafe() { if (!string.IsNullOrEmpty(configPath)) cfg.Save(configPath); }
+    // Os menus chamam isto a cada passo do controle ou do mouse; gravar o arquivo inteiro em cada um
+    // engasgava ao segurar a seta. Grava uma vez, pouco depois da ultima mudanca.
+    internal void SaveConfigSafe() { configSaveAt = Time.realtimeSinceStartup + 0.7f; }
+    void FlushConfig()
+    {
+        if (configSaveAt < 0f) return;
+        configSaveAt = -1f;
+        if (!string.IsNullOrEmpty(configPath)) cfg.Save(configPath);
+    }
+    float configSaveAt = -1f;
+
+    // Depois de carregar um perfil: o gerenciador de skins tem copia propria destas escolhas.
+    internal void ApplySkinConfig()
+    {
+        skins.LoadPerCharacterBindings(cfg.SkinBindings);
+        skins.HideOriginalWeapon = cfg.SkinHideWeapon;
+        skins.UsePerCharacterSelection = cfg.SkinPerCharacter;
+        if (!cfg.SkinEnabled) skins.Restore();
+        else skins.ForceReload();
+    }
     internal void NotifyPublic(string message) { Notify(message); }
     internal void SetVisualEnabledFromNative(bool on)
     {
@@ -343,6 +362,7 @@ public sealed class Farewell : MonoBehaviour
 
     void OnApplicationQuit()
     {
+        FlushConfig();
         ShaderBridge.StopPrewarm();
         DuplaLocal.Shutdown();
     }
@@ -356,6 +376,7 @@ public sealed class Farewell : MonoBehaviour
 
     void LateUpdate()
     {
+        if (configSaveAt >= 0f && Time.realtimeSinceStartup >= configSaveAt) FlushConfig();
         try { LateUpdateCore(); }
         catch (Exception ex) { Report("LateUpdate", ex); }
         finally { SyncMenuInputLock(); }
@@ -960,6 +981,7 @@ public sealed class Farewell : MonoBehaviour
     void OnDisable()
     {
         if (ActiveInstance == this) ActiveInstance = null;
+        FlushConfig();
         if (vsyncBackedUp)
         {
             QualitySettings.vSyncCount = oldVSync;
