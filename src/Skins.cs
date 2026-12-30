@@ -35,6 +35,7 @@ internal sealed class SkinCatalogEntry
     public SkinKind Kind;
     public bool HideWeaponDefault;
     public bool HasExplicitHideWeapon;
+    public string ModWeaponFor;      // so esta personagem usa a arma da skin; as outras ficam com a propria
     public bool HasModWeaponVariant; // true se existir model_no_weapon.obj na pasta da skin
     public string Author;
     public string Notes;
@@ -605,6 +606,10 @@ internal sealed partial class SkinManager
                             entry.HideWeaponDefault = b;
                             entry.HasExplicitHideWeapon = true;
                         }
+                        break;
+                    case "modweapon":
+                    case "mod_weapon":
+                        entry.ModWeaponFor = NormalizeCharacterFilter(v);
                         break;
                     case "author":
                         entry.Author = v;
@@ -1601,9 +1606,11 @@ internal sealed partial class SkinManager
         }
 
         SkinCatalogEntry entry = GetEntry(targetSkin);
-        bool effectiveHideWeapon = hideWeaponOverride || (weaponPivot && appliedSkin==targetSkin && trackedActor==actor) || (entry != null && entry.HasExplicitHideWeapon && entry.HideWeaponDefault);
+        bool limited = entry != null && entry.HasModWeaponVariant && !string.IsNullOrEmpty(entry.ModWeaponFor) && entry.ModWeaponFor != "Any";
         bool effectiveHideModWeapon = entry != null && entry.HasModWeaponVariant &&
-            (HideModWeapon || HasArmoryReplacement(targetSkin,actorKey));
+            (HideModWeapon || HasArmoryReplacement(targetSkin,actorKey) || (limited && entry.ModWeaponFor != actorKey));
+        // Com a arma da skin na mao, a do jogo sai
+        bool effectiveHideWeapon = hideWeaponOverride || (limited && !effectiveHideModWeapon) || (weaponPivot && appliedSkin==targetSkin && trackedActor==actor) || (entry != null && entry.HasExplicitHideWeapon && entry.HideWeaponDefault);
 
         int aid = actor.GetInstanceID();
 
@@ -1930,6 +1937,7 @@ internal sealed partial class SkinManager
                 RestoreSingleRendererVisibility(wr);
             }
         }
+        ShowGauntlets(!hideWeapon);
     }
 
     // ---- Crossfade Zero-Travada (~0.45s: Outgoing Dissolve + Incoming Aura Pulse) ----
@@ -2421,6 +2429,7 @@ internal sealed partial class SkinManager
                 UpdateArmory(activeRig.Motion.Binding);
             }
             UpdateProxyRigTransforms(activeRig, appliedSkin, allowTheme);
+            FollowWeapons();
         }
 
         UpdateAuraReactiveMaterialsTick();
@@ -2441,6 +2450,7 @@ internal sealed partial class SkinManager
     void Restore(bool silent)
     {
         ClearArmory();
+        ReleaseWeapons();
         ClearCrossfadeImmediate();
 
         // 1) Restaura materiais modificados (texturas, cores e keywords exatas anteriores)
@@ -3174,6 +3184,8 @@ internal sealed partial class SkinManager
 
             CacheLegacyAnimStates(rig);
             activeRig = rig;
+            BindWeapons(rig, plan);
+            AddGauntlets(rig, plan, root.transform, hideWeapon);
         }
 
         // 5a) Caso PlayableCharacterClone: reaproveita Mesh + SharedMaterials nativos com bindposes leves em clone de Mesh (sem disco!)

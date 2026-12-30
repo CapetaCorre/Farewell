@@ -56,6 +56,16 @@ O `FarewellImporter.exe` é um programa separado e leva estes componentes. As li
 - meshoptimizer 1.0: MIT. Fonte e licença em `importer/native/third_party/meshoptimizer`. https://github.com/zeux/meshoptimizer
 - MikkTSpace: zlib, no início do próprio código-fonte em `importer/native/third_party/mikktspace`. https://github.com/mmikk/MikkTSpace
 
+## Modelos 3D das skins no pacote
+
+Vão em `rwby-ge_Data\Farewell\Skins\`. Foram convertidos pelo Farewell Importer: malha adaptada ao esqueleto do jogo, texturas em DXT e, no Sahur, a arma separada do corpo. Autor e licença são os gravados no arquivo original.
+
+- Labubu: "Labubu & Red bull 3D", de Alex CGW (https://sketchfab.com/alex.cgwarrior). CC BY-NC 4.0, sem uso comercial (https://creativecommons.org/licenses/by-nc/4.0/). https://sketchfab.com/3d-models/labubu-red-bull-3d-2e8fefae2fc64ea488f9590d01e55d48
+- Riven: "Riven", de schurles (https://sketchfab.com/schurles). CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). https://sketchfab.com/3d-models/riven-adae06ba4b7a4cbeab892957bc40331b
+- Sahur: "Tung Tung Tung Sahur", de Eks.Art (https://sketchfab.com/Eks.Art). CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). https://sketchfab.com/3d-models/tung-tung-tung-sahur-91ddd9079bd84019ba4a12e01d93a0d6
+
+Personagens e marcas são dos respectivos donos, que não têm ligação com o Farewell.
+
 ## O que não é distribuído aqui
 
 - RWBY: Grimm Eclipse e os arquivos do jogo pertencem aos seus donos. Nenhum arquivo do jogo, da Unity ou da Steam faz parte deste repositório ou do pacote.

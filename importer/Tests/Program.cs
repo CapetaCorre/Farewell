@@ -85,13 +85,94 @@ static class Tests
             Result light = Converter.Run(o, dir);
             Check(light.Triangles <= 1100 && light.Triangles > 500, "reducao de malha: " + r.Triangles + " para " + light.Triangles);
             CheckPackage(light.Folder);
+            Skeletons();
+            ArmsDown(dir);
         }
         finally { Directory.Delete(dir, true); }
         Console.WriteLine(failed == 0 ? "tudo certo" : failed + " falha(s)");
     }
 
+    /// "nome pai x y z", um osso por linha
+    static Model Bones(string text)
+    {
+        var m = new Model();
+        foreach (string line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string[] q = line.Split(' ');
+            double N(int i) { return double.Parse(q[i], System.Globalization.CultureInfo.InvariantCulture); }
+            m.Bones.Add(new Bone { Name = q[0].Replace('~', ' '), Parent = m.Bones.FindIndex(b => b.Name == q[1].Replace('~', ' ')), Head = new V3(N(2), N(3), N(4)), Used = true });
+        }
+        return m;
+    }
+
+    static string Mapped(Model m, params int[] slots)
+    {
+        Rig r = BoneMapper.Map(m, null, out _);
+        return r == null ? "nao reconheceu" : string.Join(",", slots.Select(s => r.Source[s] < 0 ? "-" : m.Bones[r.Source[s]].Name));
+    }
+
+    static void Skeletons()
+    {
+        // 3ds Max (Biped): as claviculas nascem do pescoco
+        string biped = "Bip001~Pelvis - 0 1 0\nBip001~Spine_03 Bip001~Pelvis 0 1.1 0\nBip001~Spine1_04 Bip001~Spine_03 0 1.2 0\nBip001~Spine2_05 Bip001~Spine1_04 0 1.3 0\nBip001~Neck_07 Bip001~Spine2_05 0 1.4 0\nBip001~Head_56 Bip001~Neck_07 0 1.5 0\n";
+        string lol = "Root - 0 1 0\nSpine1 Root 0 1.1 0\nSpine2 Spine1 0 1.2 0\nSpine3 Spine2 0 1.3 0\nNeck Spine3 0 1.5 0\nHead Neck 0 1.6 0\nPelvis Root 0 .98 0\n";
+        foreach (string s in new[] { "L", "R" })
+        {
+            string x = s == "L" ? "" : "-";
+            biped += $"Bip001~{s}~Clavicle_08 Bip001~Neck_07 {x}.03 1.4 0\nBip001~{s}~UpperArm_09 Bip001~{s}~Clavicle_08 {x}.13 1.4 0\nBip001~{s}~Forearm_010 Bip001~{s}~UpperArm_09 {x}.25 1.15 0\nBip001~{s}~Hand_011 Bip001~{s}~Forearm_010 {x}.34 .97 0\n"
+                + $"Bip001~{s}~Thigh_00 Bip001~Spine_03 {x}.09 .97 0\nBip001~{s}~Calf_058 Bip001~{s}~Thigh_00 {x}.1 .55 0\nBip001~{s}~Foot_059 Bip001~{s}~Calf_058 {x}.1 .1 0\n";
+            // League of Legends: Shoulder e o braco, e a asa passa da mao
+            lol += $"{s}_Clavicle Spine3 {x}.03 1.55 0\n{s}_Shoulder {s}_Clavicle {x}.12 1.55 0\n{s}_Wing1 {s}_Shoulder {x}.3 1.45 -.1\n{s}_Wing2 {s}_Wing1 {x}.5 1.45 -.3\n{s}_Wing3 {s}_Wing2 {x}.8 1.5 -.5\n{s}_Elbow {s}_Shoulder {x}.29 1.36 0\n{s}_Hand {s}_Elbow {x}.44 1.17 0\n"
+                + $"{s}_Hip Pelvis {x}.09 .98 0\n{s}_KneeUpper {s}_Hip {x}.12 .6 0\n{s}_KneeLower {s}_KneeUpper {x}.12 .59 0\n{s}_Foot {s}_KneeLower {x}.16 .15 0\n";
+        }
+        string got = Mapped(Bones(biped), Slots.Spine1, Slots.Neck, Slots.ArmL, Slots.ArmL + 1);
+        Check(got == "Bip001 Spine2_05,Bip001 Neck_07,Bip001 L Clavicle_08,Bip001 L UpperArm_09", "Biped com claviculas no pescoco: " + got);
+        got = Mapped(Bones(lol), Slots.ArmL, Slots.ArmL + 1, Slots.ArmL + 2, Slots.ArmL + 3, Slots.ArmR + 1, Slots.ArmR + 3);
+        Check(got == "L_Clavicle,L_Shoulder,L_Elbow,L_Hand,R_Shoulder,R_Hand", "Shoulder vira braco e a asa nao vira mao: " + got);
+        Model winged = Bones(lol); BoneMapper.Map(winged, null, out int[] slotOf);
+        Check(slotOf[winged.Bones.FindIndex(b => b.Name == "L_Wing3")] == Slots.ArmL, "asa presa ao braco segue o ombro");
+        got = Mapped(Bones(lol.Replace("_Elbow", "_Meio").Replace("_Shoulder", "_Ombro")), Slots.ArmL + 2, Slots.ArmL + 3);
+        Check(got == "L_Meio,L_Hand", "asa mais longa que o braco, com nomes desconhecidos: " + got);
+    }
+
+    /// Bracos colados e um taco na mao direita: o tronco nao pode seguir o braco nem a perna.
+    static void ArmsDown(string dir)
+    {
+        File.WriteAllText(Path.Combine(dir, "colado.obj"), Body(true));
+        Model m = ModelLoader.Load(Path.Combine(dir, "colado.obj"));
+        Rig r = AutoRig.Fit(m, 1.75);
+        double[][] w = AutoRig.Weights(m, r, 1.75);
+        double torso = 1, arm = 1, bat = 1;
+        for (int i = 0; i < w.Length; i++)
+        {
+            V3 p = m.Positions[i]; double x = Math.Abs(p.X);
+            double T = w[i].Take(Slots.ArmL).Sum(), L = w[i].Skip(Slots.ArmL).Take(4).Sum(), R = w[i].Skip(Slots.ArmR).Take(4).Sum();
+            if (p.Y > .91 && p.Y < 1.2 && x < .17) torso = Math.Min(torso, T);
+            if (p.Y > .85 && p.Y < 1.1 && x > .19) arm = Math.Min(arm, p.X > 0 ? L : R);
+            if (p.Y < .6 && p.X < -.19) bat = Math.Min(bat, w[i][Slots.ArmR + 3]);
+        }
+        Check(r.Region != null && torso > .95 && arm > .95 && bat > .95, FormattableString.Invariant($"bracos colados: tronco {torso:0.00}, braco {arm:0.00}, taco {bat:0.00}"));
+
+        // Taco soldado na mao: uma malha so, um material so
+        string one = System.Text.RegularExpressions.Regex.Replace(Body(true), "usemtl \\w+", "usemtl pele");
+        File.WriteAllText(Path.Combine(dir, "taco.obj"), one);
+        var o = new Options { Input = Path.Combine(dir, "taco.obj"), Name = "Taco", HeldWeapon = true, WeaponFor = "Weiss", Mirror = true };
+        Result res = Converter.Run(o, dir);
+        CheckPackage(res.Folder);
+        SkinPackageFile all = SkinPackageFile.Read(Path.Combine(res.Folder, "model.fwm")), bare = SkinPackageFile.Read(Path.Combine(res.Folder, "model_no_weapon.fwm"));
+        double Low(SkinPackageFile f, int side) => f.Parts.SelectMany(q => q.Vertices).Where(v => v.x * side > .19).Min(v => (double)v.y);
+        // Espelhado, o taco sai da direita (x > 0 na Unity) e vai para a esquerda
+        Check(Low(all, -1) < .15 && Low(all, 1) > .6, "espelhar leva o taco para a outra mao");
+        Check(Low(bare, -1) > .55, FormattableString.Invariant($"versao sem arma perde o taco soldado e fica com a mao ({Low(bare, -1):0.00})"));
+        Check(File.ReadAllText(Path.Combine(res.Folder, "skin.ini")).Contains("modWeapon=Weiss"), "skin.ini diz quem usa a arma");
+        bool refused = false;
+        File.WriteAllText(Path.Combine(dir, "solto.obj"), Body());
+        try { Converter.Run(new Options { Input = Path.Combine(dir, "solto.obj"), Name = "Solto", HeldWeapon = true }, dir); } catch (ImportException) { refused = true; }
+        Check(refused, "sem bracos para baixo, avisa em vez de cortar errado");
+    }
+
     /// Boneco de tubos em pose T, com UV e tres materiais.
-    static string Body()
+    static string Body(bool armsDown = false)
     {
         var s = new StringBuilder("mtllib corpo.mtl\n");
         int v = 1;
@@ -119,10 +200,12 @@ static class Tests
         Tube("roupa", new V3(0, .85, 0), new V3(0, 1.5, 0), .15);
         foreach (int x in new[] { 1, -1 })
         {
-            Tube("pele", new V3(.1 * x, 1.4, 0), new V3(.75 * x, 1.4, 0), .045);
+            if (armsDown) Tube("pele", new V3(.23 * x, 1.42, 0), new V3(.24 * x, .75, 0), .04);
+            else Tube("pele", new V3(.1 * x, 1.4, 0), new V3(.75 * x, 1.4, 0), .045);
             Tube("roupa", new V3(.09 * x, .9, 0), new V3(.09 * x, 0, 0), .07);
         }
-        Tube("espada", new V3(.7, 1.4, 0), new V3(.7, 1.4, .8), .02);
+        if (armsDown) Tube("espada", new V3(-.24, .8, 0), new V3(-.26, .1, 0), .03);
+        else Tube("espada", new V3(.7, 1.4, 0), new V3(.7, 1.4, .8), .02);
         return s.ToString();
     }
 

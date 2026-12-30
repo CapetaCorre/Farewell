@@ -25,6 +25,14 @@ FarewellImporter.exe modelo.glb --list-materials
 FarewellImporter.exe modelo.glb --install --weapon-materials "Espada"
 ```
 
+Se o modelo já vem segurando uma arma na mesma malha, separe a arma e diga quem pode usá-la. Os outros personagens ficam com a arma deles:
+
+```
+FarewellImporter.exe modelo.glb --install --held-weapon --weapon-for Weiss --mirror
+```
+
+`--mirror` troca os lados do modelo, útil quando a arma está na mão contrária à do personagem. Essas três opções só existem na linha de comando. No jogo, a arma da skin pode ser escondida em `Insert` > Skins > Visibilidade.
+
 `--help` mostra todas as opções. Ao trocar uma skin, a anterior vai para `Skins\_antigas` e o `anims.ini` dela é mantido.
 
 ## Compilar

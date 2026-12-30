@@ -142,6 +142,8 @@ namespace FarewellImporter
         public bool DoubleSided;
         public double R = 1, G = 1, B = 1;   // cor base ja em sRGB
         public string MissingTexture;
+
+        public ModelMaterial Copy(string name) { var c = (ModelMaterial)MemberwiseClone(); c.Name = name; return c; }
     }
 
     internal struct Influence

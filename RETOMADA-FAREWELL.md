@@ -153,6 +153,14 @@ Do GVK, ainda não temos: cabeção, chibi, escala da personagem, câmera invert
   - `src/DualSense.cs`: proteções contra `hid` ou `Path` nulos e predicado `skip` nulo em `TryOpen`.
 - `README.md` reescrito para a versão 2.0 sem referências ao GVK, documentando apenas o loader próprio e os recursos ativos.
 
+## Versão 2.1.0 (importador de modelos e armas nas skins)
+
+- `importer/`: conversor próprio de modelos 3D para o pacote `.fwm`, lido por `src/SkinPackageFile.cs`.
+- `src/SkinWeapons.cs`: a arma do jogo acompanha a mão da skin, e as manoplas da Yang (prefab `Yang_PJs`) são ajustadas ao antebraço da skin.
+- `skin.ini` aceita `modWeapon=<personagem>`: a arma que veio no modelo só aparece nesse personagem.
+- Visto em partida solo com Ruby, Weiss, Blake e Yang. Jaune, Nora, Pyrrha e Ren foram conferidos só pelos dados dos prefabs. Falta testar a opção "Ocultar arma incluída na skin", as skins novas em dupla e online.
+- O jogo ainda fica preso ao fechar pela janela. A causa não foi investigada.
+
 ## Pendências
 
 1. Teste em jogo, o mesmo da sessão anterior: abrir Mods, entrar e voltar em cada um dos quatro painéis duas vezes, com teclado e com controle. Conferir se os comandos voltam ao fechar, se o foco retorna e se os atalhos ficam bloqueados só com o painel aberto.

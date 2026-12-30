@@ -10,7 +10,8 @@ namespace FarewellImporter
     {
         public string Input, Name, Character = "Any", Mode = "auto";
         public double Height, Yaw;       // Height 0 = altura da personagem
-        public bool HideWeapon;
+        public bool HideWeapon, HeldWeapon, Mirror;   // HeldWeapon: arma soldada na mao; Mirror: troca os lados
+        public string WeaponFor = "Any";            // quem usa a arma do modelo; as outras ficam com a propria
         public int MaxTexture = 2048, MaxTriangles;                 // MaxTriangles 0 = nao reduz
         public List<string> RemoveMaterials = new List<string>();   // somem da skin
         public List<string> WeaponMaterials = new List<string>();   // so existem na versao com arma
@@ -57,6 +58,7 @@ namespace FarewellImporter
 
             Model m = ModelLoader.Load(o.Input);
             RemoveMaterials(m, o.RemoveMaterials);
+            if (o.Mirror) HeldWeapon.Mirror(m);
             var res = new Result { SkinId = SkinId(display) };
             Rig rig = null;
             int[] boneToSlot = null;
@@ -73,6 +75,7 @@ namespace FarewellImporter
             }
             else if (o.Mode == "rigged") throw new ImportException("Este modelo não tem esqueleto.");
 
+            if (o.HeldWeapon && (rig != null || o.Mode == "static")) throw new ImportException("A arma da mão só é separada em modelo sem esqueleto. Neste, use --weapon-materials.");
             if (rig != null) FaceForward(m, rig);
             if (o.Yaw != 0) Turn(m, rig, Mat.RotateAxis(1, o.Yaw));
             double h = Place(m, rig, boneToSlot, target);
@@ -84,6 +87,8 @@ namespace FarewellImporter
                 {
                     rig = AutoRig.Fit(m, h);
                     w = AutoRig.Weights(m, rig, h);
+                    if (o.HeldWeapon) { w = HeldWeapon.Split(m, w, rig, h); foreach (ModelMaterial x in m.Materials) if (x.Name.StartsWith(HeldWeapon.Material)) o.WeaponMaterials.Add(x.Name); }
+                    if (rig.Region != null) w = HeldWeapon.FreeArms(m, w, rig, h);
                     if (o.Yaw == 0) m.Warn("Sem esqueleto, não há como saber para que lado o modelo olha. Se ele sair de costas, gire 180 graus.");
                 }
                 else

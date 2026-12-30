@@ -76,6 +76,7 @@ namespace FarewellImporter
             ini.Append("character=").Append(character).Append('\n');
             ini.Append("mode=").Append(res.Mode).Append('\n');
             ini.Append("hideWeapon=").Append(o.HideWeapon ? "true" : "false").Append('\n');
+            if (weapon != null && o.WeaponFor != "Any") ini.Append("modWeapon=").Append(o.WeaponFor).Append('\n');
             ini.Append("notes=Farewell Importer\n");
             File.WriteAllText(Path.Combine(res.Folder, "skin.ini"), ini.ToString(), new UTF8Encoding(false));
         }

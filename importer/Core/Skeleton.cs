@@ -32,6 +32,7 @@ namespace FarewellImporter
         public readonly int[] Source = new int[Slots.Count];   // osso do arquivo, ou -1
         public readonly List<int> Estimated = new List<int>();
         public string Method = "";
+        public byte[] Region;   // parte do corpo de cada vertice, so quando os bracos estao colados
 
         public void ComputeTails()
         {
@@ -154,6 +155,7 @@ namespace FarewellImporter
                 if (old >= 0 && (exactOf[s] && !exact || exactOf[s] == exact && depth[old] <= depth[i])) continue;
                 byName[s] = i; exactOf[s] = exact;
             }
+            foreach (int arm in new[] { Slots.ArmL, Slots.ArmR }) ShoulderAsArm(m, byName, arm);
             var fixedSlots = new HashSet<int>();
             for (int i = 0; i < n; i++)
                 if (m.Bones[i].Slot != null) { int s = Slots.IndexOf(m.Bones[i].Slot); byName[s] = i; fixedSlots.Add(s); }
@@ -167,7 +169,7 @@ namespace FarewellImporter
                     byName[s] = b; fixedSlots.Add(s);
                 }
 
-            int[] shape = ByShape(m, depth);
+            int[] shape = ByShape(m, depth, byName[Slots.ArmL + 3], byName[Slots.ArmR + 3]);
             var map = (int[])byName.Clone();
             bool usedShape = false;
             usedShape |= Group(m, map, shape, fixedSlots, new[] { Slots.LegL, Slots.LegL + 1, Slots.LegL + 2 }, 0);
@@ -192,8 +194,12 @@ namespace FarewellImporter
             for (int i = 0; i < n; i++)
             {
                 int s = Slots.Pelvis, hops = 0;
+                bool wing = false;
                 for (int b = i; b >= 0 && hops++ <= n; b = m.Bones[b].Parent)
-                    if (slotOf.TryGetValue(b, out s)) break; else s = Slots.Pelvis;
+                    if (slotOf.TryGetValue(b, out s)) break;
+                    else { s = Slots.Pelvis; wing |= m.Bones[b].Name != null && Tokens(m.Bones[b].Name).Contains("wing"); }
+                // Asa presa ao braco segue o ombro: comprida, ela varreria o ar a cada balanco
+                if (wing && (s == Slots.ArmL + 1 || s == Slots.ArmR + 1)) s = map[s - 1] >= 0 ? s - 1 : Slots.Spine1;
                 boneToSlot[i] = s;
             }
             return rig;
@@ -214,6 +220,19 @@ namespace FarewellImporter
         {
             for (int b = m.Bones[down].Parent; b >= 0; b = m.Bones[b].Parent) if (b == up) return true;
             return false;
+        }
+
+        /// "Clavicle, Shoulder, Elbow, Hand" (League of Legends e outros): ali o Shoulder e o braco, nao a clavicula.
+        static void ShoulderAsArm(Model m, int[] map, int arm)
+        {
+            if (map[arm] < 0 || map[arm + 1] >= 0 || map[arm + 2] < 0) return;
+            for (int b = m.Bones[map[arm + 2]].Parent; b >= 0 && b != map[arm]; b = m.Bones[b].Parent)
+            {
+                bool exact, wo;
+                if (SlotFromName(m.Bones[b].Name, out exact, out wo) != arm || !Above(m, map[arm], b)) continue;
+                map[arm + 1] = b;
+                return;
+            }
         }
 
         /// Usa o formato do esqueleto quando os nomes de um membro faltam ou estao fora de ordem.
@@ -251,7 +270,9 @@ namespace FarewellImporter
             int top = map[Slots.ArmL] >= 0 ? map[Slots.ArmL] : map[Slots.ArmL + 1];
             var chain = new List<int>();
             for (int b = m.Bones[top].Parent; b >= 0 && b != map[Slots.Pelvis]; b = m.Bones[b].Parent)
-                if (Above(m, b, map[Slots.ArmR + 1] >= 0 ? map[Slots.ArmR + 1] : top) && !Above(m, b, map[Slots.LegL] >= 0 ? map[Slots.LegL] : top)) chain.Add(b);
+                // No 3ds Max (Biped) as claviculas nascem do pescoco, que nao pode virar tambem o peito
+                if (b == map[Slots.Neck] || b == map[Slots.Head]) continue;
+                else if (Above(m, b, map[Slots.ArmR + 1] >= 0 ? map[Slots.ArmR + 1] : top) && !Above(m, b, map[Slots.LegL] >= 0 ? map[Slots.LegL] : top)) chain.Add(b);
                 else if (chain.Count > 0) break;
             if (chain.Count == 0) return used;
             map[Slots.Spine1] = chain[0];
@@ -260,7 +281,7 @@ namespace FarewellImporter
         }
 
         /// Reconhece o humanoide so pela posicao e pela hierarquia: dois pes, duas maos e uma cabeca.
-        static int[] ByShape(Model m, int[] depth)
+        static int[] ByShape(Model m, int[] depth, int namedHandL, int namedHandR)
         {
             int[] r = Fill();
             int n = m.Bones.Count;
@@ -293,8 +314,9 @@ namespace FarewellImporter
             if (footL < 0 || footR < 0) return r;
             int pelvis = Common(m, depth, footL, footR);
             if (pelvis < 0) return r;
-            int handL = Pick(m, leaf, p => p.X > cx && p.Y > lo + .3 * h, p => p.X);
-            int handR = Pick(m, leaf, p => p.X < cx && p.Y > lo + .3 * h, p => -p.X);
+            // A mao com nome conhecido vale mais que a ponta mais distante, que pode ser de uma asa ou de uma arma
+            int handL = namedHandL >= 0 && live[namedHandL] && m.Bones[namedHandL].Head.X > cx ? namedHandL : Pick(m, leaf, p => p.X > cx && p.Y > lo + .3 * h, p => p.X);
+            int handR = namedHandR >= 0 && live[namedHandR] && m.Bones[namedHandR].Head.X < cx ? namedHandR : Pick(m, leaf, p => p.X < cx && p.Y > lo + .3 * h, p => -p.X);
             if (handL < 0 || handR < 0) return r;
             int chest = Common(m, depth, handL, handR);
             if (chest < 0) return r;

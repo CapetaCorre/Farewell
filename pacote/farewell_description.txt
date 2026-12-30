@@ -1,1 +1,1 @@
-Farewell 2.0.1 | Insert abre o menu de skins, gráficos e controles. F12 (padrão) ativa o modo foto em partida solo.
+Farewell 2.1.0 | Insert abre o menu de skins, gráficos e controles. F12 (padrão) ativa o modo foto em partida solo.

@@ -4,7 +4,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <RootNamespace>FarewellImporter</RootNamespace>
     <AssemblyName>FarewellImporter</AssemblyName>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <ImplicitUsings>disable</ImplicitUsings>
     <UseWindowsForms>true</UseWindowsForms>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>

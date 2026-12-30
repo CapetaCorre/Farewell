@@ -28,7 +28,7 @@ public static class FarewellPlugin
 
 public sealed class Farewell : MonoBehaviour
 {
-    public const string BuildId = "v2.0.1";
+    public const string BuildId = "v2.1.0";
 
     public static Farewell ActiveInstance { get; private set; }
     public static bool IsGraphicsModuleActive { get { return s_graphicsEnabled; } }

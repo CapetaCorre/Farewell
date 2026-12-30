@@ -84,7 +84,7 @@ namespace FarewellImporter
 
     internal static class Cli
     {
-        public const string Version = "0.2.0";
+        public const string Version = "0.3.0";
 
         public const string Usage =
             "Farewell Importer " + Version + "\n\n" +
@@ -103,6 +103,9 @@ namespace FarewellImporter
             "  --max-triangles <n>      reduz a malha até perto deste número\n" +
             "  --remove-materials <a,b> tira estas partes da skin\n" +
             "  --weapon-materials <a,b> partes da arma do modelo; cria também a versão sem arma\n" +
+            "  --held-weapon            separa a arma soldada na mão e cria a versão sem arma\n" +
+            "  --weapon-for <nome>      só esta personagem usa a arma do modelo\n" +
+            "  --mirror                 troca os lados, para a arma cair na outra mão\n" +
             "  --list-bones             só lista os ossos do modelo\n" +
             "  --list-materials         só lista os materiais do modelo";
 
@@ -136,6 +139,10 @@ namespace FarewellImporter
                     case "--height": o.Height = Files.Num(next()); if (!(o.Height > 0 && o.Height <= 20)) throw new ImportException("A altura precisa ficar entre 0 e 20 metros."); break;
                     case "--yaw": o.Yaw = Files.Num(next()); break;
                     case "--hide-weapon": o.HideWeapon = true; break;
+                    case "--held-weapon": o.HeldWeapon = true; break;
+                    case "--mirror": o.Mirror = true; break;
+                    case "--weapon-for":
+                        string who = next(); o.WeaponFor = Array.Find(Converter.Characters, c => c.Equals(who, StringComparison.OrdinalIgnoreCase)) ?? throw new ImportException("Personagem desconhecida: " + who); break;
                     case "--list-bones": list = true; break;
                     case "--list-materials": listMaterials = true; break;
                     case "--max-texture": o.MaxTexture = (int)Files.Num(next()); if (o.MaxTexture != 512 && o.MaxTexture != 1024 && o.MaxTexture != 2048) throw new ImportException("Use 512, 1024 ou 2048 em --max-texture."); break;

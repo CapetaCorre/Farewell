@@ -2,7 +2,7 @@
   <img src="Marcas/Farewell-Ruby.png" alt="Farewell" width="460">
 </p>
 
-# Farewell 2.0
+# Farewell 2.1
 
 Mod para **RWBY: Grimm Eclipse** com carregador próprio, modos solo e local em 2 monitores, missões extras, aliados Grimm, skins 3D, melhorias gráficas e suporte ao DualSense.
 
@@ -12,7 +12,7 @@ O Farewell roda pelo `FarewellBootstrap` e `FarewellLoader` via Doorstop, sem al
 
 Se uma inicialização falhar antes do menu, o Crash Guard avisa na tela, desativa o plugin suspeito e registra os logs em `rwby-ge_Data\Farewell\farewell_bootstrap.log` e `rwby-ge_Data\output_log.txt`.
 
-## O que tem na versão 2.0
+## O que tem na versão 2.1
 
 | Área | Recursos |
 | :--- | :--- |
@@ -22,6 +22,7 @@ Se uma inicialização falhar antes do menu, o Crash Guard avisa na tela, desati
 | **Grimm Aliado e Montaria** | `J` recruta ou dispensa o Grimm na mira (até 8) e `K` monta ou desce. No menu `Insert`, invoque aliados e ajuste quantidade, vida, dano, velocidade e tamanho dos Grimm. |
 | **Desafio e Câmera** | Modo sem aura, tempo de renascimento, câmera lenta (`L`) e primeira pessoa (`N`). No controle, segure `L3` + direcional (cima monta, esquerda recruta, baixo câmera lenta, direita primeira pessoa). |
 | **Skins 3D e Animações** | Esqueleto proxy de 19 ossos nos 8 personagens, pré-cache em RAM, troca com pulso de aura, opção com/sem arma nativa, variações de movimento (`anims.ini`) e Armeiro para armas separadas. |
+| **Importador de Modelos** | `FarewellImporter.exe` (Windows x64, baixado à parte) transforma `.glb`, `.gltf`, `.vrm`, `.fbx`, `.obj`, `.pmx` e `.stl` em skin, sem Blender. Detalhes em [importer/README.md](importer/README.md). |
 | **Gráficos e Clima** | Menu Liquid Glass (`Insert`) com ciclo dia/noite, oclusão/GI (SSAO, GTAO, HBAO+, SSGI), sombras, SSR, bloom, resolução interna (1440p a 2160p), reconstrução temporal, Texturas 3D (CNN 2x / DDS) e clima dinâmico (`PageDown`: chuva, poças, tempestade e neve). |
 | **Coop, DualSense e Foto** | Randomizer (`Rando`/`Chaos`), sincronia Photon (`F11`), ping tático (`G`/`H`), DualSense nativo (gatilhos L2/R2, vibração e LED) e Modo Foto com replay visual de 5s (`F12`). |
 
@@ -34,12 +35,15 @@ Se uma inicialização falhar antes do menu, o Crash Guard avisa na tela, desati
 
 ### Pelo pacote pronto (1-Zip)
 
-Baixe o arquivo `Farewell_v2.0.0.zip` na página de Releases e extraia o conteúdo na pasta raiz do jogo (onde fica o `rwby-ge.exe`). Os seguintes arquivos entram na instalação:
+Baixe o arquivo `Farewell_v2.1.0.zip` na página de Releases e extraia o conteúdo na pasta raiz do jogo (onde fica o `rwby-ge.exe`). Os seguintes arquivos entram na instalação:
 
 - `winhttp.dll` e `doorstop_config.ini` na raiz do jogo.
 - `rwby-ge_Data\Farewell\Core\*.dll` (bootstrap, loader e bibliotecas de apoio).
 - `rwby-ge_Data\Plugins\farewell.dll`, `Farewell.hlsl` e arquivos de apoio.
+- `rwby-ge_Data\Farewell\Skins\` com três skins: Labubu, Riven e Sahur. Autores e licenças em `THIRD-PARTY-NOTICES.md`.
 - `THIRD-PARTY-NOTICES.md`.
+
+O importador de modelos vem em `FarewellImporter_v0.3.0.zip`, na mesma página. Ele é opcional e pode ser extraído em qualquer pasta.
 
 ### Compilando do código-fonte
 
